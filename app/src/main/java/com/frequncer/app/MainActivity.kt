@@ -578,9 +578,15 @@ class MainActivity : ComponentActivity() {
     private fun saveLoop(type: DrumType = DrumType.OTHER) {
         val s = sound ?: return
         val (a, b) = loopRange(s) ?: run { status = "Too short: drag the green and red flags apart"; return }
+        val part = s.samples.copyOfRange(a, b)
         status = try {
-            val f = library.save(type, s.samples.copyOfRange(a, b), s.sampleRate)
-            "Saved to My sounds > ${type.label} as ${f.nameWithoutExtension}"
+            val f = library.save(type, part, s.sampleRate)
+            // A copy in Music/Frequncer too, so the phone's file manager and other apps see it.
+            val copy = runCatching {
+                library.export("${s.name.substringBeforeLast('.').take(40)} ${f.nameWithoutExtension} ${stamp()}.wav", "audio/wav",
+                    NativeAudio.encodeWav(part, s.sampleRate))
+            }.getOrElse { "(copy to Music failed: ${it.message})" }
+            "Saved to My sounds > ${type.label} as ${f.nameWithoutExtension}, and to $copy"
         } catch (e: Exception) {
             "Could not save: ${e.message}"
         }
@@ -829,6 +835,23 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                }
+                // The latest message (saved, exported, failed...), shown for a few seconds over the bar
+                // so it is seen wherever the page is scrolled.
+                var shownStatus by remember { mutableStateOf("") }
+                LaunchedEffect(status) {
+                    if (status.isEmpty()) return@LaunchedEffect
+                    shownStatus = status
+                    delay(if (status.endsWith("...")) 60_000L else 5_000L)
+                    shownStatus = ""
+                }
+                if (shownStatus.isNotEmpty()) {
+                    Text(
+                        shownStatus,
+                        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.secondaryContainer).padding(horizontal = 12.dp, vertical = 8.dp),
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
                 TransportBar(
                     playing = if (page == Page.DRUMS || page == Page.KIT) drumMachine.playing else samplePlaying,
