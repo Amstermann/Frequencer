@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
@@ -176,7 +177,11 @@ class MainActivity : ComponentActivity() {
         crashReport = runCatching { CrashReport.takeLastReport(this) }.getOrNull()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                Surface(modifier = Modifier.fillMaxSize()) { Tabs() }
+                // Keep clear of the status bar, camera cut-out and Android's navigation buttons
+                // (apps are drawn edge to edge on Android 15+).
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().safeDrawingPadding()) { Tabs() }
+                }
             }
         }
     }
