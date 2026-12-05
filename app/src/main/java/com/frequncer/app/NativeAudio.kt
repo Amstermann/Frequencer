@@ -11,6 +11,9 @@ object NativeAudio {
     external fun setToneOn(on: Boolean)
     external fun setFrequency(hz: Float)
 
+    /** Click on every beat (first beat of each 4 louder); calling it again starts a new bar. */
+    external fun setMetronome(on: Boolean, bpm: Float)
+
     /** Mono samples in -1..1 at [sampleRate]; the engine converts to its own rate. */
     external fun loadSample(samples: FloatArray, sampleRate: Int)
     external fun playSample()

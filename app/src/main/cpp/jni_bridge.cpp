@@ -53,6 +53,11 @@ Java_com_frequncer_app_NativeAudio_setToneOn(JNIEnv*, jobject, jboolean on) {
 }
 
 JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_setMetronome(JNIEnv*, jobject, jboolean on, jfloat bpm) {
+    if (engine) engine->setMetronome(on == JNI_TRUE, bpm);
+}
+
+JNIEXPORT void JNICALL
 Java_com_frequncer_app_NativeAudio_setFrequency(JNIEnv*, jobject, jfloat hz) {
     if (engine) engine->setFrequency(hz);
 }

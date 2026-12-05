@@ -6,6 +6,7 @@
 #include <vector>
 #include <oboe/Oboe.h>
 
+#include "Metronome.h"
 #include "SamplePlayer.h"
 #include "SineOscillator.h"
 #include "StepSequencer.h"
@@ -42,6 +43,8 @@ public:
         }
     }
 
+    void setMetronome(bool on, float bpm) { metro_.set(on, bpm); }
+
     // Drum machine: plays the kit pads from a 16-step pattern.
     StepSequencer& sequencer() { return seq_; }
 
@@ -58,6 +61,7 @@ private:
     void reloadSampleForStream();
 
     SineOscillator osc_;
+    Metronome metro_;
     SamplePlayer player_;
     StepSequencer seq_;
     // Original sample, kept so it can be converted again if the stream's rate changes.

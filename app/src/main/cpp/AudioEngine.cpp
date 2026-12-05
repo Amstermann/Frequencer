@@ -89,6 +89,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream,
     const int channels = stream->getChannelCount();
     osc_.render(out, numFrames, channels);  // writes the buffer
     player_.render(out, numFrames, channels);  // adds to it
+    metro_.render(out, numFrames, channels, stream->getSampleRate());
     // Pads, split at every step the sequencer starts in this buffer so each hit is
     // sample-accurate: render up to the step, trigger its pads, carry on.
     int done = 0;

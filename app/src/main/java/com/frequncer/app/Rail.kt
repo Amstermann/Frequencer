@@ -74,6 +74,13 @@ object Icons {
     const val BULB = "M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"
     const val DICE = "M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM9 9h.01M15 15h.01M15 9h.01M9 15h.01"
     const val PLAY = "M7 5l12 7-12 7z"
+    const val PAUSE = "M8 5v14M16 5v14"
+    const val STOP = "M6 6h12v12H6z"
+    const val REC = "M7 12a5 5 0 1 0 10 0a5 5 0 1 0 -10 0"
+    const val METRO = "M9 3h6l4 18H5zM12 17L17 7M8 15h8"
+    const val LOOP = "M17 2l3 3-3 3M4 11V9a4 4 0 0 1 4-4h12M7 22l-3-3 3-3M20 13v2a4 4 0 0 1-4 4H4"
+    const val SAVE = "M5 3h11l3 3v15H5zM8 3v5h7V3M8 21v-7h8v7"
+    const val TRIM = "M6 3v13a2 2 0 0 0 2 2h13M3 6h13a2 2 0 0 1 2 2v13"
 }
 
 /** The side rail's pages, top to bottom. */
@@ -134,7 +141,7 @@ fun SideRail(
         // Light bulb: tap for light or dark, hold to choose one of the colour schemes.
         Box(
             Modifier
-                .size(44.dp)
+                .size(width = 52.dp, height = 48.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(app.surface2)
                 .semantics {
@@ -143,7 +150,12 @@ fun SideRail(
                 }
                 .pointerInput(Unit) { detectTapGestures(onTap = { onBulbTap() }, onLongPress = { onBulbHold() }) },
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.of(Icons.BULB), contentDescription = null, tint = cs.onSurface, modifier = Modifier.size(20.dp)) }
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.of(Icons.BULB), contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                Text("Theme", color = cs.onSurface, fontSize = 9.sp, maxLines = 1)
+            }
+        }
         Spacer(Modifier.height(4.dp))
         RailButton(Icons.UNDO, if (undoLabel != null) "Undo: $undoLabel" else "Undo", undoLabel != null, onUndo)
         Spacer(Modifier.height(4.dp))
@@ -197,4 +209,80 @@ fun SchemePicker(current: Int, dark: Boolean, onPick: (Int) -> Unit, onClose: ()
             }
         },
     )
+}
+
+/** One button of the bottom bar: icon over a short label; [on] lights it in the accent colour. */
+@Composable
+private fun BarButton(icon: String, label: String, on: Boolean, enabled: Boolean, onClick: () -> Unit, tint: Color? = null) {
+    val app = LocalAppColors.current
+    val cs = MaterialTheme.colorScheme
+    val colour = when {
+        !enabled -> app.muted.copy(alpha = .4f)
+        tint != null -> tint
+        on -> cs.primary
+        else -> cs.onSurface
+    }
+    Column(
+        Modifier
+            .width(56.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (on) app.railOn else Color.Transparent)
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label) { onClick() }
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(Icons.of(icon), contentDescription = null, tint = colour, modifier = Modifier.size(20.dp))
+        Text(label, color = colour, fontSize = 10.sp, maxLines = 1)
+    }
+}
+
+/**
+ * Bottom bar on every page: play / pause, stop, record, metronome and loop. While Loop is on,
+ * a second row offers Save loop (to My sounds) and Trim (cut the sound to the loop).
+ */
+@Composable
+fun TransportBar(
+    playing: Boolean,
+    recording: Boolean,
+    metronomeOn: Boolean,
+    metronomeBpm: Float,
+    loopOn: Boolean,
+    hasSound: Boolean,
+    onPlayPause: () -> Unit,
+    onStop: () -> Unit,
+    onRecord: () -> Unit,
+    onMetronome: () -> Unit,
+    onLoop: () -> Unit,
+    onSaveLoop: () -> Unit,
+    onTrim: () -> Unit,
+) {
+    val app = LocalAppColors.current
+    Column(Modifier.fillMaxWidth().background(app.rail).padding(horizontal = 4.dp, vertical = 4.dp)) {
+        if (loopOn && hasSound) {
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Loop:", color = app.muted, fontSize = 12.sp)
+                TextButton(onClick = onSaveLoop) {
+                    Icon(Icons.of(Icons.SAVE), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Save loop")
+                }
+                TextButton(onClick = onTrim) {
+                    Icon(Icons.of(Icons.TRIM), contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Trim")
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            BarButton(if (playing) Icons.PAUSE else Icons.PLAY, if (playing) "Pause" else "Play", playing, !recording, onPlayPause)
+            BarButton(Icons.STOP, "Stop", false, !recording, onStop)
+            BarButton(Icons.REC, if (recording) "Stop rec" else "Rec", recording, true, onRecord, tint = Color(0xFFE5534B))
+            BarButton(Icons.METRO, if (metronomeOn) "%.0f".format(metronomeBpm) else "Click", metronomeOn, true, onMetronome)
+            BarButton(Icons.LOOP, "Loop", loopOn, hasSound, onLoop)
+        }
+    }
 }

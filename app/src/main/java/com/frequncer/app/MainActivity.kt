@@ -9,7 +9,15 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -122,6 +131,10 @@ class MainActivity : ComponentActivity() {
     private var loopOn by mutableStateOf(false)
     private var snapAttack by mutableStateOf(true)
     private var loopBars by mutableIntStateOf(0)
+    // Bottom bar: sound playing, metronome; the side rail hides with a swipe left.
+    private var samplePlaying by mutableStateOf(false)
+    private var metronomeOn by mutableStateOf(false)
+    private var railShown by mutableStateOf(true)
     // Tempo / key detection switches, and the results for the sound they were found in.
     private var tempoOn by mutableStateOf(true)
     private var keyOn by mutableStateOf(true)
@@ -205,6 +218,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         if (recording) finishRecording()
+        metronomeOn = false
+        samplePlaying = false
         // Release the audio device when the app is not visible.
         drumMachine.stop()
         NativeAudio.stop()
@@ -532,6 +547,91 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Tempo for the metronome: the loaded sound's tempo if found (not on the drum pages), else the drum machine's. */
+    private fun metronomeBpm(): Float {
+        val t = tempo
+        val drumPage = page == Page.DRUMS || page == Page.KIT
+        return if (!drumPage && t != null && t.found && tempoSound === sound) t.bpm else drumMachine.bpm
+    }
+
+    /** The loop (between the flags) as sample indices, or null if it is too short. */
+    private fun loopRange(s: Sound): Pair<Int, Int>? {
+        val a = (startLoc * s.samples.size).toInt().coerceIn(0, s.samples.size)
+        val b = (endLoc * s.samples.size).toInt().coerceIn(a, s.samples.size)
+        return if (b - a < s.sampleRate / 20) null else a to b
+    }
+
+    /** Saves the loop to My sounds (Other folder). */
+    private fun saveLoop() {
+        val s = sound ?: return
+        val (a, b) = loopRange(s) ?: run { status = "The loop is too short: drag the flags apart"; return }
+        status = try {
+            val f = library.save(DrumType.OTHER, s.samples.copyOfRange(a, b), s.sampleRate)
+            "Saved the loop to My sounds > Other as ${f.nameWithoutExtension}"
+        } catch (e: Exception) {
+            "Could not save the loop: ${e.message}"
+        }
+    }
+
+    /** Cuts the sound down to the loop (undo brings the whole sound back). */
+    private fun trimToLoop() {
+        val s = sound ?: return
+        val (a, b) = loopRange(s) ?: run { status = "The loop is too short: drag the flags apart"; return }
+        if (a == 0 && b == s.samples.size) {
+            status = "Nothing to trim: drag the flags in first"
+            return
+        }
+        val before = startLoc to endLoc
+        val trimmed = Sound("${s.name} (trimmed)", s.samples.copyOfRange(a, b), s.sampleRate)
+        samplePlaying = false
+        useSound(trimmed)
+        status = "Trimmed to the loop (%.2f s)".format(trimmed.seconds)
+        // useSound has cleared the old sound's edits; this one brings the old sound back.
+        undo.add("Trim", SOUND_SCOPE, {
+            samplePlaying = false
+            useSound(s)
+            applyLocators(before.first, before.second)
+        }, {
+            samplePlaying = false
+            useSound(trimmed)
+        })
+    }
+
+    private fun toggleMetronome() {
+        metronomeOn = !metronomeOn
+        NativeAudio.setMetronome(metronomeOn, metronomeBpm())
+    }
+
+    private fun playPause() {
+        if (page == Page.DRUMS || page == Page.KIT) {
+            drumMachine.togglePlay()
+            if (drumMachine.playing && metronomeOn) NativeAudio.setMetronome(true, metronomeBpm())
+            return
+        }
+        if (sound == null) {
+            status = "Load or record a sound first"
+            return
+        }
+        if (samplePlaying) {
+            // Pause: Play carries on from here.
+            val at = NativeAudio.samplePosition()
+            NativeAudio.stopSample()
+            samplePlaying = false
+            moveCue(at)
+        } else {
+            NativeAudio.playSample()
+            samplePlaying = true
+            if (metronomeOn) NativeAudio.setMetronome(true, metronomeBpm())
+        }
+    }
+
+    private fun stopAll() {
+        NativeAudio.stopSample()
+        samplePlaying = false
+        drumMachine.stop()
+        moveCue(-1f)
+    }
+
     private fun displayName(uri: Uri): String =
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
@@ -539,7 +639,31 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Tabs() {
+        val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) startRecording() else status = "Microphone permission is needed to record"
+        }
+        // Follow the engine every frame while playing: playhead position, and stop
+        // when playback reaches the end locator.
+        LaunchedEffect(samplePlaying) {
+            while (samplePlaying) {
+                withFrameNanos { }
+                playhead = NativeAudio.samplePosition()
+                if (!NativeAudio.isSamplePlaying()) {
+                    samplePlaying = false
+                    playhead = cue
+                }
+            }
+        }
+        // Keep the click at the tempo in use (drum tempo changes, a tempo found, page changes).
+        val clickBpm = metronomeBpm()
+        LaunchedEffect(clickBpm) { if (metronomeOn) NativeAudio.setMetronome(true, clickBpm) }
+        val swipe = with(LocalDensity.current) { 60.dp.toPx() }
         Row(Modifier.fillMaxSize()) {
+            AnimatedVisibility(
+                visible = railShown,
+                enter = slideInHorizontally { -it } + expandHorizontally(),
+                exit = slideOutHorizontally { -it } + shrinkHorizontally(),
+            ) {
             SideRail(
                 page = page,
                 onPage = { page = it },
@@ -553,7 +677,29 @@ class MainActivity : ComponentActivity() {
                 },
                 onBulbHold = { pickingScheme = true },
             )
-            Column(Modifier.weight(1f).fillMaxHeight()) {
+            }
+            if (!railShown) {
+                // Thin edge strip: tap (or swipe right anywhere) to bring the rail back.
+                Box(
+                    Modifier.width(14.dp).fillMaxHeight().background(LocalAppColors.current.rail)
+                        .clickable(onClickLabel = "Show menu") { railShown = true },
+                    contentAlignment = Alignment.Center,
+                ) { Text("›", color = LocalAppColors.current.muted) }
+            }
+            Column(
+                Modifier.weight(1f).fillMaxHeight().pointerInput(Unit) {
+                    // Swipe left hides the side rail, swipe right brings it back. Drags that a
+                    // control uses itself (flags, sliders, pads) don't count.
+                    var total = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { total = 0f },
+                        onDragEnd = {
+                            if (total < -swipe) railShown = false
+                            else if (total > swipe) railShown = true
+                        },
+                    ) { _, dx -> total += dx }
+                },
+            ) {
                 crashReport?.let { report ->
                     Column(
                         Modifier.fillMaxWidth().background(Color(0xFF4A2326)).padding(12.dp),
@@ -566,6 +712,7 @@ class MainActivity : ComponentActivity() {
                         OutlinedButton(onClick = { crashReport = null }) { Text("Close", color = Color.White) }
                     }
                 }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (page) {
                     Page.SOUND, Page.CHOP, Page.STEMS, Page.KIT, Page.EXPORT -> Screen(page)
                     else -> Column(
@@ -594,6 +741,7 @@ class MainActivity : ComponentActivity() {
                                     MusicSection(s, Page.PARTS) {
                                         moveCue(-1f)
                                         NativeAudio.playSample()
+                                        samplePlaying = true
                                     }
                                 }
                                 PartsScreen(partsLibrary, onOpen = { p ->
@@ -606,6 +754,32 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                }
+                TransportBar(
+                    playing = if (page == Page.DRUMS || page == Page.KIT) drumMachine.playing else samplePlaying,
+                    recording = recording,
+                    metronomeOn = metronomeOn,
+                    metronomeBpm = clickBpm,
+                    loopOn = loopOn,
+                    hasSound = sound != null,
+                    onPlayPause = { playPause() },
+                    onStop = { stopAll() },
+                    onRecord = {
+                        when {
+                            recording -> finishRecording()
+                            ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) ==
+                                PackageManager.PERMISSION_GRANTED -> startRecording()
+                            else -> askMic.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                    },
+                    onMetronome = { toggleMetronome() },
+                    onLoop = {
+                        loopOn = !loopOn
+                        NativeAudio.setSampleLoop(loopOn)
+                    },
+                    onSaveLoop = { saveLoop() },
+                    onTrim = { trimToLoop() },
+                )
             }
         }
         if (pickingScheme) {
@@ -644,23 +818,6 @@ class MainActivity : ComponentActivity() {
                 load(name) { AudioDecoder.decode(this, uri, name) }
             }
         }
-        val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) startRecording() else status = "Microphone permission is needed to record"
-        }
-
-        // Follow the engine every frame while playing: playhead position, and stop
-        // when playback reaches the end locator.
-        var samplePlaying by remember { mutableStateOf(false) }
-        LaunchedEffect(samplePlaying) {
-            while (samplePlaying) {
-                withFrameNanos { }
-                playhead = NativeAudio.samplePosition()
-                if (!NativeAudio.isSamplePlaying()) {
-                    samplePlaying = false
-                    playhead = cue
-                }
-            }
-        }
 
         Column(
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -672,16 +829,6 @@ class MainActivity : ComponentActivity() {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = { pickFile.launch(arrayOf("audio/*")) }, enabled = !recording) {
                     Text("Load sound")
-                }
-                Button(onClick = {
-                    when {
-                        recording -> finishRecording()
-                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) ==
-                            PackageManager.PERMISSION_GRANTED -> startRecording()
-                        else -> askMic.launch(Manifest.permission.RECORD_AUDIO)
-                    }
-                }) {
-                    Text(if (recording) "Stop recording" else "Record")
                 }
             }
 
@@ -743,19 +890,6 @@ class MainActivity : ComponentActivity() {
                         .format(startLoc * s.seconds, endLoc * s.seconds),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                Button(
-                    onClick = {
-                        if (samplePlaying) {
-                            NativeAudio.stopSample()
-                            samplePlaying = false
-                            playhead = cue
-                        } else {
-                            NativeAudio.playSample()
-                            samplePlaying = true
-                        }
-                    },
-                    enabled = !recording,
-                ) { Text(if (samplePlaying) "Stop" else "Play") }
                 }
                 MusicSection(s, page) {
                     moveCue(-1f)
@@ -1056,10 +1190,6 @@ class MainActivity : ComponentActivity() {
         // Loop controls.
         if (page == Page.SOUND) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            FilterChip(selected = loopOn, onClick = {
-                loopOn = !loopOn
-                NativeAudio.setSampleLoop(loopOn)
-            }, label = { Text("Loop") })
             FilterChip(selected = snapAttack, onClick = {
                 snapAttack = !snapAttack
                 if (snapAttack) {
