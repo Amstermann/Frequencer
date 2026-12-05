@@ -3,6 +3,7 @@ package com.frequncer.app
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.view.WindowManager
 import android.os.Bundle
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
@@ -564,19 +565,19 @@ class MainActivity : ComponentActivity() {
     /** Saves the loop to My sounds (Other folder). */
     private fun saveLoop() {
         val s = sound ?: return
-        val (a, b) = loopRange(s) ?: run { status = "The loop is too short: drag the flags apart"; return }
+        val (a, b) = loopRange(s) ?: run { status = "Too short: drag the green and red flags apart"; return }
         status = try {
             val f = library.save(DrumType.OTHER, s.samples.copyOfRange(a, b), s.sampleRate)
-            "Saved the loop to My sounds > Other as ${f.nameWithoutExtension}"
+            "Saved to My sounds > Other as ${f.nameWithoutExtension}"
         } catch (e: Exception) {
-            "Could not save the loop: ${e.message}"
+            "Could not save: ${e.message}"
         }
     }
 
     /** Cuts the sound down to the loop (undo brings the whole sound back). */
     private fun trimToLoop() {
         val s = sound ?: return
-        val (a, b) = loopRange(s) ?: run { status = "The loop is too short: drag the flags apart"; return }
+        val (a, b) = loopRange(s) ?: run { status = "Too short: drag the green and red flags apart"; return }
         if (a == 0 && b == s.samples.size) {
             status = "Nothing to trim: drag the flags in first"
             return
@@ -585,7 +586,7 @@ class MainActivity : ComponentActivity() {
         val trimmed = Sound("${s.name} (trimmed)", s.samples.copyOfRange(a, b), s.sampleRate)
         samplePlaying = false
         useSound(trimmed)
-        status = "Trimmed to the loop (%.2f s)".format(trimmed.seconds)
+        status = "Trimmed to the flags (%.2f s)".format(trimmed.seconds)
         // useSound has cleared the old sound's edits; this one brings the old sound back.
         undo.add("Trim", SOUND_SCOPE, {
             samplePlaying = false
@@ -657,6 +658,12 @@ class MainActivity : ComponentActivity() {
         // Keep the click at the tempo in use (drum tempo changes, a tempo found, page changes).
         val clickBpm = metronomeBpm()
         LaunchedEffect(clickBpm) { if (metronomeOn) NativeAudio.setMetronome(true, clickBpm) }
+        // Keep the screen (and so the app and its sound) on while something plays or records.
+        val busy = samplePlaying || drumMachine.playing || recording
+        LaunchedEffect(busy) {
+            if (busy) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         val swipe = with(LocalDensity.current) { 60.dp.toPx() }
         Row(Modifier.fillMaxSize()) {
             AnimatedVisibility(
@@ -890,6 +897,13 @@ class MainActivity : ComponentActivity() {
                         .format(startLoc * s.seconds, endLoc * s.seconds),
                     style = MaterialTheme.typography.bodySmall,
                 )
+                if (page == Page.SOUND) {
+                    // Work on the part between the green and red flags.
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedButton(onClick = { trimToLoop() }, enabled = !recording) { Text("Trim") }
+                        OutlinedButton(onClick = { saveLoop() }, enabled = !recording) { Text("Save") }
+                    }
+                }
                 }
                 MusicSection(s, page) {
                     moveCue(-1f)
