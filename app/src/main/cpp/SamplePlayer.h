@@ -34,6 +34,13 @@ public:
         endFrac_.store(end);
     }
 
+    // Where Play starts (fraction), e.g. where the user tapped. Outside the locators,
+    // or negative, Play starts at the start locator. While playing, it jumps there.
+    void setCue(float frac) {
+        cueFrac_.store(frac);
+        if (playing_.load()) restart_.store(true);
+    }
+
     // Current play position as a fraction of the sample, or -1 when not playing.
     float position() const { return positionFrac_.load(); }
 
@@ -54,8 +61,12 @@ public:
         if (!guard.owns_lock()) return;
         const size_t size = data_.size();
         const size_t end = static_cast<size_t>(endFrac_.load() * static_cast<float>(size));
-        if (restart_.exchange(false))
-            position_ = static_cast<size_t>(startFrac_.load() * static_cast<float>(size));
+        if (restart_.exchange(false)) {
+            const float start = startFrac_.load();
+            const float cue = cueFrac_.load();
+            const float from = (cue >= start && cue < endFrac_.load()) ? cue : start;
+            position_ = static_cast<size_t>(from * static_cast<float>(size));
+        }
 
         for (int i = 0; i < numFrames && position_ < end; ++i, ++position_) {
             const float s = data_[position_];
@@ -78,4 +89,5 @@ private:
     std::atomic<float> startFrac_{0.0f};
     std::atomic<float> endFrac_{1.0f};
     std::atomic<float> positionFrac_{-1.0f};
+    std::atomic<float> cueFrac_{-1.0f};
 };

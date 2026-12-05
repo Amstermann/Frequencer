@@ -16,6 +16,8 @@ enum class SoundType : int {
     Pad = 6,
     Drone = 7,
     Perc = 8,  // short noisy hit that is none of the drums above
+    Crash = 9,
+    Tom = 10,
 };
 
 struct Chop {
@@ -34,8 +36,10 @@ struct Chop {
 
 // sensitivity 0..1: how many chops to make (the "chop amount").
 // Only the range [from, to) of the sound is analysed.
+// drumsOnly: the sound is a drum track (e.g. a drums stem), so every hit is sorted into
+// kick, snare, hi-hat, crash or tom.
 std::vector<Chop> analyzeSound(const float* samples, size_t numSamples, int sampleRate,
-                               float sensitivity, size_t from, size_t to);
+                               float sensitivity, size_t from, size_t to, bool drumsOnly = false);
 
 // Exposed for tests.
 std::vector<size_t> detectOnsets(const float* samples, size_t numSamples, int sampleRate,

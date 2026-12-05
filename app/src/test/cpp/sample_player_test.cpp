@@ -100,10 +100,40 @@ static void testRange() {
     assert(p.position() < 0);
 }
 
+static void testCue() {
+    SamplePlayer p;
+    std::vector<float> ramp(100);
+    for (size_t i = 0; i < ramp.size(); ++i) ramp[i] = static_cast<float>(i);
+    p.setSample(ramp);
+    p.setRange(0.2f, 0.8f);
+    std::vector<float> out(1, 0.0f);
+
+    // Play starts at the tapped position.
+    p.setCue(0.5f);
+    p.play();
+    p.render(out.data(), 1, 1);
+    assert(out[0] == 50.0f);
+
+    // A tap while playing jumps there.
+    p.setCue(0.6f);
+    out[0] = 0.0f;
+    p.render(out.data(), 1, 1);
+    assert(out[0] == 60.0f);
+
+    // A cue outside the locators falls back to the start locator.
+    p.stop();
+    p.setCue(0.1f);
+    p.play();
+    out[0] = 0.0f;
+    p.render(out.data(), 1, 1);
+    assert(out[0] == 20.0f);
+}
+
 int main() {
     testResampler();
     testPlayer();
     testRange();
+    testCue();
     std::puts("Resampler and SamplePlayer tests passed");
     return 0;
 }

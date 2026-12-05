@@ -78,6 +78,7 @@ enum class Locator { START, END }
  * Waveform with start/end locators and a playhead.
  * - One finger near a locator drags it; one finger elsewhere scrolls when zoomed in.
  * - Two fingers pinch to zoom and drag to scroll.
+ * - A tap (finger down and up without moving) moves the playhead there: [onSeek].
  * Positions are fractions (0..1) of the sound.
  */
 @Composable
@@ -88,6 +89,7 @@ fun WaveformEditor(
     playhead: Float,
     chops: List<Chop>,
     onLocatorChange: (Locator, Float) -> Unit,
+    onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val summary = remember(samples) { PeakSummary(samples) }
@@ -101,6 +103,7 @@ fun WaveformEditor(
     val currentStart by rememberUpdatedState(start)
     val currentEnd by rememberUpdatedState(end)
     val onChange by rememberUpdatedState(onLocatorChange)
+    val seek by rememberUpdatedState(onSeek)
 
     fun clampView() {
         viewStart = viewStart.coerceIn(0f, 1f - 1f / zoom)
@@ -127,9 +130,21 @@ fun WaveformEditor(
                         else -> Locator.END
                     }
 
+                    // Stays a tap until the finger moves past the touch slop or a second one lands.
+                    var isTap = true
+                    val slop = viewConfiguration.touchSlop
+
                     do {
                         val event = awaitPointerEvent()
                         val pressed = event.changes.filter { it.pressed }
+                        if (pressed.size >= 2) isTap = false
+                        if (isTap && pressed.size == 1 &&
+                            (pressed[0].position - down.position).getDistance() > slop
+                        ) isTap = false
+                        if (isTap) {
+                            pressed.forEach { it.consume() }
+                            continue
+                        }
                         if (pressed.size >= 2) {
                             dragging = null  // a second finger turns the gesture into zoom
                             val centroid = event.calculateCentroid(useCurrent = true)
@@ -151,6 +166,7 @@ fun WaveformEditor(
                             change.consume()
                         }
                     } while (event.changes.any { it.pressed })
+                    if (isTap) seek(fracAt(down.position.x))
                 }
             },
     ) {

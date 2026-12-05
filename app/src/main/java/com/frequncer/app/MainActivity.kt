@@ -9,7 +9,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,6 +20,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
@@ -37,7 +42,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +71,8 @@ class MainActivity : ComponentActivity() {
     private var startLoc by mutableFloatStateOf(0f)
     private var endLoc by mutableFloatStateOf(1f)
     private var playhead by mutableFloatStateOf(-1f)
+    // Where Play starts: set by tapping the waveform (-1 = from the start locator).
+    private var cue by mutableFloatStateOf(-1f)
 
     // Analysis results for the loaded sound, and the "chop amount" (0..1).
     private var chops by mutableStateOf<List<Chop>>(emptyList())
@@ -73,6 +84,10 @@ class MainActivity : ComponentActivity() {
     private var separating by mutableStateOf(false)
     private var stemProgress by mutableFloatStateOf(0f)
     private var aiStatus by mutableStateOf("")
+
+    // Drum kit rebuilt from a drum track: hit count per drum (0 = not found), in pad order.
+    private var drumHits by mutableStateOf<List<Int>>(emptyList())
+    private var buildingKit by mutableStateOf(false)
 
     private val builtInSounds: List<String> by lazy {
         assets.list(BUILT_IN_DIR).orEmpty().filterNot { it.endsWith(".txt") }.sorted()
@@ -109,16 +124,25 @@ class MainActivity : ComponentActivity() {
 
     /** keepStems: switching between stems of the same sound keeps the stem list. */
     private fun useSound(s: Sound, keepStems: Boolean = false) {
-        if (!keepStems) stems = emptyList()
+        if (!keepStems) {
+            stems = emptyList()
+            drumHits = emptyList()
+        }
         NativeAudio.stopSample()
         NativeAudio.loadSample(s.samples, s.sampleRate)
         startLoc = 0f
         endLoc = 1f
-        playhead = -1f
+        setCue(-1f)
         chops = emptyList()
         NativeAudio.setSampleRange(startLoc, endLoc)
         sound = s
         status = "Loaded ${s.name} (%.1f s, %d Hz)".format(s.seconds, s.sampleRate)
+    }
+
+    private fun setCue(frac: Float) {
+        cue = frac
+        NativeAudio.setSampleCue(frac)
+        if (!NativeAudio.isSamplePlaying()) playhead = frac
     }
 
     private fun startRecording() {
@@ -178,7 +202,7 @@ class MainActivity : ComponentActivity() {
                 playhead = NativeAudio.samplePosition()
                 if (!NativeAudio.isSamplePlaying()) {
                     samplePlaying = false
-                    playhead = -1f
+                    playhead = cue
                 }
             }
         }
@@ -236,9 +260,10 @@ class MainActivity : ComponentActivity() {
                         }
                         NativeAudio.setSampleRange(startLoc, endLoc)
                     },
+                    onSeek = { setCue(it) },
                 )
                 Text(
-                    "Start %.2f s   End %.2f s   (pinch to zoom, drag a flag to move it)"
+                    "Start %.2f s   End %.2f s   (tap to set the playhead, drag a flag, pinch to zoom)"
                         .format(startLoc * s.seconds, endLoc * s.seconds),
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -247,7 +272,7 @@ class MainActivity : ComponentActivity() {
                         if (samplePlaying) {
                             NativeAudio.stopSample()
                             samplePlaying = false
-                            playhead = -1f
+                            playhead = cue
                         } else {
                             NativeAudio.playSample()
                             samplePlaying = true
@@ -342,6 +367,47 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Drum kit: rebuild kick, snare, hi-hat, crash and tom from every hit in the
+                // drum track (the Drums stem when there is one), then play each on its own pad.
+                val drumSource = stems.firstOrNull { it.first == "Drums" }?.second ?: s
+                Text("Drum kit", style = MaterialTheme.typography.titleSmall)
+                Button(
+                    onClick = {
+                        buildingKit = true
+                        status = "Building drum kit from ${drumSource.name}..."
+                        val amount = chopAmount
+                        scope.launch {
+                            val kit = withContext(Dispatchers.Default) {
+                                NativeAudio.buildDrumKit(drumSource.samples, drumSource.sampleRate, amount)
+                            }
+                            for (i in DRUM_NAMES.indices) {
+                                if (kit[i].isNotEmpty()) NativeAudio.loadPad(i, kit[i], drumSource.sampleRate)
+                            }
+                            val hits = kit[DRUM_NAMES.size].map { it.toInt() }
+                            drumHits = hits
+                            status = if (hits.all { it == 0 }) "No drum hits found" else
+                                "Drum kit: " + DRUM_NAMES.indices.joinToString(", ") { i ->
+                                    if (hits[i] > 0) "${DRUM_NAMES[i]} from ${hits[i]} hits" else "no ${DRUM_NAMES[i]}"
+                                }
+                            buildingKit = false
+                        }
+                    },
+                    enabled = !recording && !buildingKit,
+                ) {
+                    Text(
+                        when {
+                            buildingKit -> "Building drum kit..."
+                            drumSource !== s -> "Make drum kit (from Drums stem)"
+                            else -> "Make drum kit"
+                        },
+                    )
+                }
+                if (drumHits.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        DRUM_NAMES.forEachIndexed { i, name -> DrumPad(name, drumHits[i], i) }
+                    }
+                }
+
                 // Analyse: chop between the locators and sort each chop by sound type.
                 Text("Chop amount: ${(chopAmount * 100).toInt()}%", style = MaterialTheme.typography.titleSmall)
                 Slider(value = chopAmount, onValueChange = { chopAmount = it })
@@ -378,6 +444,7 @@ class MainActivity : ComponentActivity() {
                                         startLoc = chop.start
                                         endLoc = chop.end
                                         NativeAudio.setSampleRange(startLoc, endLoc)
+                                        setCue(-1f)
                                         NativeAudio.playSample()
                                         samplePlaying = true
                                     },
@@ -419,7 +486,35 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** A drum pad: sounds the moment it is touched. Greyed out when that drum wasn't found. */
+    @Composable
+    private fun DrumPad(name: String, hits: Int, pad: Int) {
+        val found = hits > 0
+        Box(
+            modifier = Modifier
+                .size(width = 96.dp, height = 64.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(if (found) Color(0xFF3A4A66) else Color(0xFF2A2D33))
+                .pointerInput(found) {
+                    if (found) detectTapGestures(onPress = { NativeAudio.triggerPad(pad) })
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(name, color = if (found) Color.White else Color.Gray)
+                Text(
+                    if (found) "$hits hits" else "not found",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.Gray,
+                )
+            }
+        }
+    }
+
     companion object {
+        /** Same order as the pads and Drum in DrumKit.h. */
+        val DRUM_NAMES = listOf("Kick", "Snare", "Hi-hat", "Crash", "Tom")
+
         /** Put your own sounds in app/src/main/assets/samples to ship them with the app. */
         const val BUILT_IN_DIR = "samples"
     }

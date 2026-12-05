@@ -7,6 +7,7 @@
 
 #include "Analyzer.h"
 #include "AudioEngine.h"
+#include "DrumKit.h"
 #include "StemSeparator.h"
 
 namespace {
@@ -130,6 +131,48 @@ Java_com_frequncer_app_NativeAudio_separateStems(JNIEnv* env, jobject, jfloatArr
 JNIEXPORT jfloat JNICALL
 Java_com_frequncer_app_NativeAudio_stemProgress(JNIEnv*, jobject) {
     return stemProgress.load();
+}
+
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_setSampleCue(JNIEnv*, jobject, jfloat frac) {
+    if (engine) engine->setSampleCue(frac);
+}
+
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_loadPad(JNIEnv* env, jobject, jint pad, jfloatArray data, jint sampleRate) {
+    if (!engine) engine = std::make_unique<AudioEngine>();
+    const jsize n = env->GetArrayLength(data);
+    jfloat* ptr = env->GetFloatArrayElements(data, nullptr);
+    if (!ptr) return;
+    engine->loadPad(pad, ptr, static_cast<size_t>(n), sampleRate);
+    env->ReleaseFloatArrayElements(data, ptr, JNI_ABORT);
+}
+
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_triggerPad(JNIEnv*, jobject, jint pad) {
+    if (engine) engine->triggerPad(pad);
+}
+
+// Returns kick, snare, hi-hat, crash, tom (empty when not found), then the hit counts.
+JNIEXPORT jobjectArray JNICALL
+Java_com_frequncer_app_NativeAudio_buildDrumKit(JNIEnv* env, jobject, jfloatArray data, jint sampleRate,
+                                               jfloat sensitivity) {
+    const jsize n = env->GetArrayLength(data);
+    jfloat* ptr = env->GetFloatArrayElements(data, nullptr);
+    DrumKit kit;
+    if (ptr) {
+        kit = buildDrumKit(ptr, static_cast<size_t>(n), sampleRate, sensitivity);
+        env->ReleaseFloatArrayElements(data, ptr, JNI_ABORT);
+    }
+    jobjectArray result = env->NewObjectArray(kDrumCount + 1, env->FindClass("[F"), nullptr);
+    if (!result) return nullptr;
+    std::vector<float> hits(kDrumCount);
+    for (int i = 0; i < kDrumCount; ++i) {
+        env->SetObjectArrayElement(result, i, toJava(env, kit.sounds[i]));
+        hits[i] = static_cast<float>(kit.hits[i]);
+    }
+    env->SetObjectArrayElement(result, kDrumCount, toJava(env, hits));
+    return result;
 }
 
 }  // extern "C"

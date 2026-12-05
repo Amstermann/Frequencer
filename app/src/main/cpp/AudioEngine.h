@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -8,7 +9,8 @@
 #include "SamplePlayer.h"
 #include "SineOscillator.h"
 
-// Owns the low-latency Oboe output stream. Plays a test tone and one loaded sample.
+// Owns the low-latency Oboe output stream. Plays a test tone, one loaded sample
+// and a bank of one-shot pads.
 class AudioEngine : public oboe::AudioStreamDataCallback,
                     public oboe::AudioStreamErrorCallback {
 public:
@@ -24,6 +26,14 @@ public:
     bool isSamplePlaying() const { return player_.isPlaying(); }
     void setSampleRange(float start, float end) { player_.setRange(start, end); }
     float samplePosition() const { return player_.position(); }
+    void setSampleCue(float frac) { player_.setCue(frac); }
+
+    // Pads: one-shot sounds (the drum kit) that play over everything else.
+    static constexpr int kPadCount = 5;
+    void loadPad(int pad, const float* data, size_t numFrames, int sampleRate);
+    void triggerPad(int pad) {
+        if (pad >= 0 && pad < kPadCount) pads_[pad].play();
+    }
 
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream* stream,
                                           void* audioData,
@@ -42,5 +52,8 @@ private:
     // Original sample, kept so it can be converted again if the stream's rate changes.
     std::vector<float> sourceSample_;
     int sourceRate_ = 0;
+    std::array<SamplePlayer, kPadCount> pads_;
+    std::array<std::vector<float>, kPadCount> padSources_;
+    std::array<int, kPadCount> padRates_{};
     int streamRate_ = 0;
 };

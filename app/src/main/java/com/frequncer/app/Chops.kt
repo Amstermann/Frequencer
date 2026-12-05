@@ -15,6 +15,8 @@ enum class SoundType(val label: String, val color: Color) {
     PAD("Pad", Color(0xFF9C27B0)),
     DRONE("Drone", Color(0xFF795548)),
     PERC("Perc", Color(0xFF9E9E9E)),
+    CRASH("Crash", Color(0xFFFFF59D)),
+    TOM("Tom", Color(0xFFFF7043)),
 }
 
 /** One found sound. start/end are fractions (0..1) of the whole loaded sound. */

@@ -63,8 +63,13 @@ size_t refineOnset(const float* x, size_t n, size_t pos) {
     const size_t end = std::min(n, pos + kFftSize + 2 * kHop);
     float m = 0;
     for (size_t i = pos; i < end; ++i) m = std::max(m, std::fabs(x[i]));
+    // Level already there before this hit (other sounds still playing underneath).
+    float background = 0;
+    for (size_t i = pos >= kHop ? pos - kHop : 0; i < pos; ++i) background = std::max(background, std::fabs(x[i]));
+    const float threshold = background + (m - background) * 0.2f;
+    if (m <= background) return pos;
     for (size_t i = pos; i < end; ++i) {
-        if (std::fabs(x[i]) >= m * 0.1f) {
+        if (std::fabs(x[i]) >= threshold) {
             const size_t preRoll = 64;
             return i > pos + preRoll ? i - preRoll : pos;
         }
@@ -189,12 +194,16 @@ SoundType classify(const Chop& c) {
     const bool fastAttack = c.attackSeconds < 0.03f;
 
     // Kick: short, fast, almost all energy in the lows (pitched 808-style kicks included).
-    if (c.seconds < 0.8f && fastAttack && c.lowRatio > 0.5f && c.centroidHz < 600) return SoundType::Kick;
+    // A steady pitched note at 75 Hz or above that lasts is a bass, not a kick.
+    if (c.seconds < 0.8f && fastAttack && c.lowRatio > 0.5f && c.centroidHz < 600 &&
+        !(pitched && c.pitchHz >= 75 && c.seconds >= 0.5f)) return SoundType::Kick;
 
     if (!pitched) {
         if (c.seconds >= 3.0f) return SoundType::Drone;  // long noisy texture
-        // Hats have next to no low end; snares are noisy too but keep some body.
-        if (c.centroidHz > 5000 && c.lowRatio < 0.03f) return SoundType::HiHat;
+        // Hats and crashes have next to no low end; a crash rings on much longer.
+        if (c.centroidHz > 5000 && c.lowRatio < 0.03f)
+            return c.seconds >= 0.45f ? SoundType::Crash : SoundType::HiHat;
+        // Snares are noisy too but keep some body.
         if (c.centroidHz > 700 && c.seconds < 1.0f) return SoundType::Snare;
         return SoundType::Perc;
     }
@@ -205,7 +214,21 @@ SoundType classify(const Chop& c) {
     return SoundType::Keys;
 }
 
-void measure(const float* x, int sampleRate, Chop& c) {
+// For a drum track: every hit is one of the five drums.
+SoundType classifyDrum(const Chop& c) {
+    // Pitch is measured a little later for drums (see measure), when a kick has settled
+    // to its low fundamental while a tom still rings at its higher note.
+    const bool tonal = c.clarity > 0.6f && c.pitchHz > 0;
+    if (tonal && c.pitchHz < 75 && c.centroidHz < 800) return SoundType::Kick;
+    if (tonal && c.pitchHz >= 75 && c.pitchHz < 400 && c.centroidHz < 2000) return SoundType::Tom;
+    if (c.lowRatio > 0.6f && c.centroidHz < 400) return SoundType::Kick;
+    if (c.centroidHz > 4500 && c.lowRatio < 0.05f)
+        return c.seconds >= 0.45f ? SoundType::Crash : SoundType::HiHat;
+    if (c.centroidHz > 3000 && c.seconds >= 0.8f) return SoundType::Crash;
+    return SoundType::Snare;
+}
+
+void measure(const float* x, int sampleRate, Chop& c, double pitchDelaySec) {
     const size_t n = c.end - c.start;
     const float* seg = x + c.start;
     c.seconds = static_cast<float>(n) / sampleRate;
@@ -222,7 +245,11 @@ void measure(const float* x, int sampleRate, Chop& c) {
     const float binHz = static_cast<float>(sampleRate) / kFftSize;
     const int lowBins = static_cast<int>(150.0f / binHz) + 1;
     double wSum = 0, centroid = 0, flat = 0, low = 0;
-    for (const auto& p : s.power) {
+    // Only frames where the sound itself is loud: quieter frames are mostly its tail
+    // mixed with whatever plays underneath, which would blur the measurements.
+    for (size_t f = 0; f < s.power.size(); ++f) {
+        if (s.rms[f] < peakRms * 0.3f) continue;
+        const auto& p = s.power[f];
         double total = 0, weighted = 0, logSum = 0, lowE = 0;
         for (int b = 1; b < s.bins; ++b) {
             total += p[b];
@@ -245,7 +272,7 @@ void measure(const float* x, int sampleRate, Chop& c) {
     }
 
     // Pitch from the steady part just after the attack.
-    const size_t pitchStart = std::min(n, peakFrame * kHop + static_cast<size_t>(0.02 * sampleRate));
+    const size_t pitchStart = std::min(n, peakFrame * kHop + static_cast<size_t>(pitchDelaySec * sampleRate));
     const size_t pitchLen = std::min(n - pitchStart, static_cast<size_t>(sampleRate / 30) * 2 + 1);
     float clarity = 0;
     const float f0 = detectPitchYin(seg + pitchStart, pitchLen, sampleRate, &clarity);
@@ -256,7 +283,7 @@ void measure(const float* x, int sampleRate, Chop& c) {
 }  // namespace
 
 std::vector<Chop> analyzeSound(const float* samples, size_t numSamples, int sampleRate,
-                               float sensitivity, size_t from, size_t to) {
+                               float sensitivity, size_t from, size_t to, bool drumsOnly) {
     std::vector<Chop> chops;
     to = std::min(to, numSamples);
     if (from >= to || sampleRate <= 0) return chops;
@@ -286,8 +313,8 @@ std::vector<Chop> analyzeSound(const float* samples, size_t numSamples, int samp
         c.end = last;
         if (c.end - c.start < static_cast<size_t>(0.02 * sampleRate)) continue;
 
-        measure(x, sampleRate, c);
-        c.type = classify(c);
+        measure(x, sampleRate, c, drumsOnly ? 0.06 : 0.02);
+        c.type = drumsOnly ? classifyDrum(c) : classify(c);
         c.start += from;
         c.end += from;
         chops.push_back(c);

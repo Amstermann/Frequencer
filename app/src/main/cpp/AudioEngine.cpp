@@ -39,8 +39,23 @@ void AudioEngine::loadSample(const float* data, size_t numFrames, int sampleRate
     reloadSampleForStream();
 }
 
+void AudioEngine::loadPad(int pad, const float* data, size_t numFrames, int sampleRate) {
+    if (pad < 0 || pad >= kPadCount) return;
+    std::lock_guard<std::mutex> guard(lock_);
+    padSources_[pad].assign(data, data + numFrames);
+    padRates_[pad] = sampleRate;
+    if (streamRate_ > 0)
+        pads_[pad].setSample(resampleLinear(data, numFrames, sampleRate, streamRate_));
+}
+
 void AudioEngine::reloadSampleForStream() {
-    if (sourceSample_.empty() || streamRate_ <= 0) return;
+    if (streamRate_ <= 0) return;
+    for (int i = 0; i < kPadCount; ++i) {
+        if (!padSources_[i].empty())
+            pads_[i].setSample(resampleLinear(padSources_[i].data(), padSources_[i].size(),
+                                              padRates_[i], streamRate_));
+    }
+    if (sourceSample_.empty()) return;
     player_.setSample(resampleLinear(sourceSample_.data(), sourceSample_.size(),
                                      sourceRate_, streamRate_));
 }
@@ -74,6 +89,7 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream,
     const int channels = stream->getChannelCount();
     osc_.render(out, numFrames, channels);  // writes the buffer
     player_.render(out, numFrames, channels);  // adds to it
+    for (auto& pad : pads_) pad.render(out, numFrames, channels);
     for (int i = 0; i < numFrames * channels; ++i) out[i] = std::clamp(out[i], -1.0f, 1.0f);
     return oboe::DataCallbackResult::Continue;
 }
