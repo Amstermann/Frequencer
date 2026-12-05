@@ -25,6 +25,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.Canvas
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -279,10 +286,42 @@ fun TransportBar(
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             BarButton(if (playing) Icons.PAUSE else Icons.PLAY, if (playing) "Pause" else "Play", playing, !recording, onPlayPause)
-            BarButton(Icons.STOP, "Stop", false, !recording, onStop)
+            BarButton(Icons.STOP, "Stop", false, true, onStop)
             BarButton(Icons.REC, if (recording) "Stop rec" else "Rec", recording, true, onRecord, tint = Color(0xFFE5534B))
             BarButton(Icons.METRO, if (metronomeOn) "%.0f".format(metronomeBpm) else "Click", metronomeOn, true, onMetronome)
             BarButton(Icons.LOOP, "Loop", loopOn, hasSound, onLoop)
+        }
+    }
+}
+
+/** Live wave while recording: the newest [Recorder.PEAK_BLOCK] peaks scroll in from the right. */
+@Composable
+fun RecordingWave(recorder: Recorder, countIn: Int) {
+    var count by remember { mutableIntStateOf(0) }
+    LaunchedEffect(recorder) {
+        while (true) {
+            withFrameNanos { }
+            count = recorder.peakCount
+        }
+    }
+    val red = Color(0xFFE5534B)
+    val app = LocalAppColors.current
+    Column(Modifier.fillMaxWidth().background(app.rail).padding(horizontal = 12.dp, vertical = 6.dp)) {
+        val secs = count.toFloat() * Recorder.PEAK_BLOCK / Recorder.SAMPLE_RATE
+        Text(
+            if (countIn > 0) "Count-in: $countIn" else "● Recording %d:%04.1f".format((secs / 60).toInt(), secs % 60),
+            color = red, fontSize = 13.sp,
+        )
+        Canvas(Modifier.fillMaxWidth().height(70.dp)) {
+            val bars = (size.width / 3f).toInt().coerceAtLeast(1)
+            val first = (count - bars).coerceAtLeast(0)
+            val mid = size.height / 2
+            for (i in first until count) {
+                val x = (i - first) * 3f
+                val a = (recorder.peaks[i].coerceAtMost(1f)) * mid
+                drawLine(red, androidx.compose.ui.geometry.Offset(x, mid - a), androidx.compose.ui.geometry.Offset(x, mid + a), 2f)
+            }
+            drawLine(app.line, androidx.compose.ui.geometry.Offset(0f, mid), androidx.compose.ui.geometry.Offset(size.width, mid), 1f)
         }
     }
 }

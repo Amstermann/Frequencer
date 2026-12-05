@@ -163,44 +163,27 @@ private fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun EditPage() {
+fun EditPage(soundName: String, cat: DrumType, onCat: (DrumType) -> Unit) {
     val names = listOf("Gain", "Tune", "Drive", "Stretch", "Start", "Filter")
     val values = remember { mutableStateOf(listOf(.62f, .5f, .2f, .5f, .05f, .75f)) }
     var stars by remember { mutableIntStateOf(4) }
-    var cat by remember { mutableStateOf(DrumType.SNARE) }
-    PageTitle("Edit")
-    ComingNote("Preview: editing a sound arrives in step 3. In My sounds you'll double-tap a sound to open it here.")
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("No sound open", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        Text(soundName, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
         (1..5).forEach { i ->
             Text(if (i <= stars) "★" else "☆", fontSize = 20.sp, color = if (i <= stars) Color(0xFFFFC94A) else LocalAppColors.current.muted,
                 modifier = Modifier.clickable { stars = i }.padding(2.dp))
         }
     }
-    val wave = MaterialTheme.colorScheme.primary
-    val bg = MaterialTheme.colorScheme.surfaceVariant
-    Canvas(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(8.dp)).background(bg)) {
-        val n = 80
-        for (i in 0 until n) {
-            val x = size.width * i / n
-            val a = size.height / 2 * kotlin.math.exp(-i / n.toFloat() * 4f) * (.6f + .4f * ((i * 37) % 10) / 10f)
-            drawLine(wave, Offset(x, size.height / 2 - a), Offset(x, size.height / 2 + a), 3f)
-        }
-        drawLine(Color(0xFF3FB950), Offset(size.width * .06f, 0f), Offset(size.width * .06f, size.height), 5f)
-        drawLine(Color(0xFFF85149), Offset(size.width * .85f, 0f), Offset(size.width * .85f, size.height), 5f)
-    }
+    ComingNote("Play (bottom bar), Trim, Save and the flags work now. The sliders, Reverse and Normalize arrive in step 3.")
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf("Play", "Trim", "Reverse", "Normalize").forEach { OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.weight(1f)) { Text(it, fontSize = 11.sp, maxLines = 1) } }
+        listOf("Reverse", "Normalize").forEach { OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.weight(1f)) { Text(it, fontSize = 11.sp, maxLines = 1) } }
     }
     names.forEachIndexed { i, n ->
         LabeledSlider(n, values.value[i], { v -> values.value = values.value.toMutableList().also { it[i] = v } }, "${(values.value[i] * 100).roundToInt()}%")
     }
+    Text("Save puts it in this folder of My sounds:", style = MaterialTheme.typography.bodySmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        DrumType.SHOWN.forEach { t -> FilterChip(selected = cat == t, onClick = { cat = t }, label = { Text(t.label, color = Color(t.color)) }) }
-    }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Button(onClick = {}, enabled = false, modifier = Modifier.weight(1f)) { Text("Save") }
-        OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.weight(1f)) { Text("Save as copy") }
+        DrumType.SHOWN.forEach { t -> FilterChip(selected = cat == t, onClick = { onCat(t) }, label = { Text(t.label, color = Color(t.color)) }) }
     }
 }
 

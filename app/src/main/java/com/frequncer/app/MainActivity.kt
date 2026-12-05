@@ -69,6 +69,9 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.PaddingValues
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
@@ -136,6 +139,14 @@ class MainActivity : ComponentActivity() {
     private var samplePlaying by mutableStateOf(false)
     private var metronomeOn by mutableStateOf(false)
     private var railShown by mutableStateOf(true)
+    // Count-in before recording (bars of 4 clicks, 0 = off), clicks left, and tap tempo.
+    private var countInBars by mutableIntStateOf(0)
+    private var countLeft by mutableIntStateOf(0)
+    private var countJob: Job? = null
+    private var tappedBpm by mutableStateOf<Float?>(null)
+    private val taps = ArrayList<Long>()
+    // Folder that Save on the Edit page puts the sound in.
+    private var editCat by mutableStateOf(DrumType.OTHER)
     // Tempo / key detection switches, and the results for the sound they were found in.
     private var tempoOn by mutableStateOf(true)
     private var keyOn by mutableStateOf(true)
@@ -233,7 +244,7 @@ class MainActivity : ComponentActivity() {
     // The sound as loaded (not a stem of it): what "All file" makes stems from.
     private var baseSound: Sound? = null
     // Stems from the part between the locators (true) or from the whole file (false).
-    private var stemsFromSelection by mutableStateOf(false)
+    private var stemsFromSelection by mutableStateOf(true)
     private var analyseProgress by mutableFloatStateOf(0f)
 
     /**
@@ -550,6 +561,7 @@ class MainActivity : ComponentActivity() {
 
     /** Tempo for the metronome: the loaded sound's tempo if found (not on the drum pages), else the drum machine's. */
     private fun metronomeBpm(): Float {
+        tappedBpm?.let { return it }
         val t = tempo
         val drumPage = page == Page.DRUMS || page == Page.KIT
         return if (!drumPage && t != null && t.found && tempoSound === sound) t.bpm else drumMachine.bpm
@@ -562,13 +574,13 @@ class MainActivity : ComponentActivity() {
         return if (b - a < s.sampleRate / 20) null else a to b
     }
 
-    /** Saves the loop to My sounds (Other folder). */
-    private fun saveLoop() {
+    /** Saves the part between the flags to My sounds (in [type]'s folder). */
+    private fun saveLoop(type: DrumType = DrumType.OTHER) {
         val s = sound ?: return
         val (a, b) = loopRange(s) ?: run { status = "Too short: drag the green and red flags apart"; return }
         status = try {
-            val f = library.save(DrumType.OTHER, s.samples.copyOfRange(a, b), s.sampleRate)
-            "Saved to My sounds > Other as ${f.nameWithoutExtension}"
+            val f = library.save(type, s.samples.copyOfRange(a, b), s.sampleRate)
+            "Saved to My sounds > ${type.label} as ${f.nameWithoutExtension}"
         } catch (e: Exception) {
             "Could not save: ${e.message}"
         }
@@ -596,6 +608,27 @@ class MainActivity : ComponentActivity() {
             samplePlaying = false
             useSound(trimmed)
         })
+    }
+
+    /** Tap tempo: the average of the last taps (a pause over 2 s starts again). */
+    private fun tapTempo() {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (taps.isNotEmpty() && now - taps.last() > 2000) taps.clear()
+        taps.add(now)
+        while (taps.size > 8) taps.removeAt(0)
+        if (taps.size >= 2) {
+            val bpm = (60000f * (taps.size - 1) / (taps.last() - taps.first())).coerceIn(40f, 240f)
+            tappedBpm = bpm
+            if (metronomeOn) NativeAudio.setMetronome(true, bpm)
+        }
+    }
+
+    /** Moves the green ([start] = true) or red flag by [ms] milliseconds. */
+    private fun nudge(start: Boolean, ms: Int) {
+        val s = sound ?: return
+        val d = ms / 1000f / s.seconds
+        if (start) setLocators("Nudge green flag", (startLoc + d).coerceIn(0f, endLoc), endLoc)
+        else setLocators("Nudge red flag", startLoc, (endLoc + d).coerceIn(startLoc, 1f))
     }
 
     private fun toggleMetronome() {
@@ -627,6 +660,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun stopAll() {
+        countJob?.cancel()
+        if (recording) finishRecording()
+        if (separating) stopStems()
         NativeAudio.stopSample()
         samplePlaying = false
         drumMachine.stop()
@@ -640,8 +676,33 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Tabs() {
+        val tabsScope = rememberCoroutineScope()
+        // Record, after the count-in clicks if one is chosen.
+        fun beginRecording() {
+            if (countInBars == 0) {
+                startRecording()
+                return
+            }
+            countJob = tabsScope.launch {
+                val bpm = metronomeBpm()
+                NativeAudio.stopSample()
+                NativeAudio.setMetronome(true, bpm)
+                try {
+                    for (left in countInBars * 4 downTo 1) {
+                        countLeft = left
+                        delay((60000f / bpm).toLong())
+                    }
+                    countLeft = 0
+                    startRecording()
+                } finally {
+                    countLeft = 0
+                    // The click goes on while recording only if the metronome is switched on.
+                    if (!metronomeOn) NativeAudio.setMetronome(false, bpm)
+                }
+            }
+        }
         val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) startRecording() else status = "Microphone permission is needed to record"
+            if (granted) beginRecording() else status = "Microphone permission is needed to record"
         }
         // Follow the engine every frame while playing: playhead position, and stop
         // when playback reaches the end locator.
@@ -719,9 +780,10 @@ class MainActivity : ComponentActivity() {
                         OutlinedButton(onClick = { crashReport = null }) { Text("Close", color = Color.White) }
                     }
                 }
+                if (recording || countLeft > 0) RecordingWave(recorder, countLeft)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (page) {
-                    Page.SOUND, Page.CHOP, Page.STEMS, Page.KIT, Page.EXPORT -> Screen(page)
+                    Page.SOUND, Page.CHOP, Page.STEMS, Page.KIT, Page.EXPORT, Page.EDIT -> Screen(page)
                     else -> Column(
                         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -731,11 +793,17 @@ class MainActivity : ComponentActivity() {
                         }
                         when (page) {
                             Page.HOME -> HomePage()
-                            Page.EDIT -> EditPage()
                             Page.FX -> FxPage()
                             Page.SOUNDS -> {
                                 Text("My sounds", style = MaterialTheme.typography.headlineSmall)
-                                MySoundsScreen(library, drumMachine) { status = it }
+                                MySoundsScreen(library, drumMachine, onOpen = { f ->
+                                    runCatching { library.load(f) }.onSuccess {
+                                        samplePlaying = false
+                                        useSound(Sound(it.name, it.samples, it.sampleRate))
+                                        editCat = DrumType.entries.firstOrNull { t -> f.parentFile?.name == t.folder } ?: DrumType.OTHER
+                                        page = Page.EDIT
+                                    }.onFailure { status = "Could not open ${f.name}: ${it.message}" }
+                                }) { status = it }
                             }
                             Page.DRUMS -> {
                                 Text("Drums", style = MaterialTheme.typography.headlineSmall)
@@ -764,7 +832,7 @@ class MainActivity : ComponentActivity() {
                 }
                 TransportBar(
                     playing = if (page == Page.DRUMS || page == Page.KIT) drumMachine.playing else samplePlaying,
-                    recording = recording,
+                    recording = recording || countLeft > 0,
                     metronomeOn = metronomeOn,
                     metronomeBpm = clickBpm,
                     loopOn = loopOn,
@@ -774,8 +842,9 @@ class MainActivity : ComponentActivity() {
                     onRecord = {
                         when {
                             recording -> finishRecording()
+                            countLeft > 0 -> countJob?.cancel()
                             ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) ==
-                                PackageManager.PERMISSION_GRANTED -> startRecording()
+                                PackageManager.PERMISSION_GRANTED -> beginRecording()
                             else -> askMic.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     },
@@ -837,6 +906,16 @@ class MainActivity : ComponentActivity() {
                 Button(onClick = { pickFile.launch(arrayOf("audio/*")) }, enabled = !recording) {
                     Text("Load sound")
                 }
+                OutlinedButton(onClick = { tapTempo() }) {
+                    Text(tappedBpm?.let { "Tap %.0f BPM".format(it) } ?: "Tap tempo")
+                }
+            }
+            // Count-in: Rec waits this many bars of clicks (at the tapped or found tempo) before recording.
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Count-in:", style = MaterialTheme.typography.bodySmall)
+                listOf(0 to "Off", 1 to "1 bar", 2 to "2 bars").forEach { (bars, label) ->
+                    FilterChip(selected = countInBars == bars, onClick = { countInBars = bars }, label = { Text(label) }, enabled = !recording)
+                }
             }
 
             if (builtInSounds.isNotEmpty()) {
@@ -860,7 +939,7 @@ class MainActivity : ComponentActivity() {
             }
 
             sound?.let { s ->
-                if (page == Page.SOUND || page == Page.CHOP || page == Page.STEMS || page == Page.EXPORT) {
+                if (page == Page.SOUND || page == Page.CHOP || page == Page.STEMS || page == Page.EXPORT || page == Page.EDIT) {
                 WaveformEditor(
                     samples = s.samples,
                     start = startLoc,
@@ -897,13 +976,24 @@ class MainActivity : ComponentActivity() {
                         .format(startLoc * s.seconds, endLoc * s.seconds),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                if (page == Page.SOUND) {
+                // Nudge the flags 10 ms at a time.
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Green", color = Color(0xFF3FB950), style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { nudge(true, -10) }, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("◀") }
+                    OutlinedButton(onClick = { nudge(true, 10) }, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("▶") }
+                    Spacer(Modifier.width(8.dp))
+                    Text("Red", color = Color(0xFFF85149), style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(onClick = { nudge(false, -10) }, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("◀") }
+                    OutlinedButton(onClick = { nudge(false, 10) }, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("▶") }
+                }
+                if (page == Page.SOUND || page == Page.EDIT) {
                     // Work on the part between the green and red flags.
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         OutlinedButton(onClick = { trimToLoop() }, enabled = !recording) { Text("Trim") }
-                        OutlinedButton(onClick = { saveLoop() }, enabled = !recording) { Text("Save") }
+                        OutlinedButton(onClick = { saveLoop(if (page == Page.EDIT) editCat else DrumType.OTHER) }, enabled = !recording) { Text("Save") }
                     }
                 }
+                if (page == Page.EDIT) EditPage(s.name, editCat) { editCat = it }
                 }
                 MusicSection(s, page) {
                     moveCue(-1f)
@@ -964,7 +1054,7 @@ class MainActivity : ComponentActivity() {
                         delay(200)
                     }
                 }
-                if (stems.isNotEmpty() && page == Page.STEMS) {
+                if (stems.isNotEmpty() && (page == Page.STEMS || page == Page.CHOP)) {
                     Text("Stems", style = MaterialTheme.typography.titleSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         stems.forEach { (label, stem) ->
@@ -980,6 +1070,12 @@ class MainActivity : ComponentActivity() {
                                 label = { Text(label) },
                             )
                         }
+                    }
+                    if (page == Page.STEMS) {
+                        // Chop, then stems, then chop the stems: the chosen stem opens on Chop.
+                        OutlinedButton(onClick = { page = Page.CHOP }) { Text("Chop this stem") }
+                    } else {
+                        Text("Pick a stem above, then Analyse to chop it.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
 

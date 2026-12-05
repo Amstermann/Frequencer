@@ -196,9 +196,9 @@ fun HitGrid(
 }
 
 /** My sounds: one section per drum folder. Tap to hear and select; use it in the kit, or delete it. */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-fun MySoundsScreen(library: SoundLibrary, dm: DrumMachine, onStatus: (String) -> Unit) {
+fun MySoundsScreen(library: SoundLibrary, dm: DrumMachine, onOpen: (File) -> Unit = {}, onStatus: (String) -> Unit) {
     var version by remember { mutableIntStateOf(0) }  // bump to re-read the folders
     var selected by remember { mutableStateOf<File?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -242,12 +242,16 @@ fun MySoundsScreen(library: SoundLibrary, dm: DrumMachine, onStatus: (String) ->
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(Color(t.color).copy(alpha = if (isSel) 1f else 0.55f))
                                 .then(if (isSel) Modifier.border(2.dp, Color.White, RoundedCornerShape(6.dp)) else Modifier)
-                                .clickable {
-                                    selected = f
-                                    confirmDelete = false
-                                    runCatching { library.load(f) }.onSuccess { preview(it.samples, it.sampleRate) }
-                                        .onFailure { onStatus("Could not play ${f.name}: ${it.message}") }
-                                },
+                                // Tap: hear it. Double-tap: open it in Edit.
+                                .combinedClickable(
+                                    onClick = {
+                                        selected = f
+                                        confirmDelete = false
+                                        runCatching { library.load(f) }.onSuccess { preview(it.samples, it.sampleRate) }
+                                            .onFailure { onStatus("Could not play ${f.name}: ${it.message}") }
+                                    },
+                                    onDoubleClick = { onOpen(f) },
+                                ),
                             contentAlignment = Alignment.Center,
                         ) { Text(f.nameWithoutExtension.substringAfterLast(' '), fontSize = 11.sp, color = Color.White) }
                     }
