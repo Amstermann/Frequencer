@@ -28,5 +28,11 @@ object NativeAudio {
      * [sensitivity] 0..1 is the chop amount. Returns 4 floats per chop:
      * start fraction, end fraction, [SoundType] ordinal, pitch Hz (0 = unpitched).
      */
+    /** Splits a mono sound into [drums, bass, other]. Slow: call off the main thread. */
+    external fun separateStems(samples: FloatArray, sampleRate: Int): Array<FloatArray>
+
+    /** Progress (0..1) of the running separateStems call. */
+    external fun stemProgress(): Float
+
     external fun analyze(samples: FloatArray, sampleRate: Int, sensitivity: Float, startFrac: Float, endFrac: Float): FloatArray
 }

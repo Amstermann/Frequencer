@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -66,6 +67,11 @@ class MainActivity : ComponentActivity() {
     private var chops by mutableStateOf<List<Chop>>(emptyList())
     private var chopAmount by mutableFloatStateOf(0.5f)
     private var analysing by mutableStateOf(false)
+
+    // Stems of the original sound: index 0 is the full mix, then drums, bass, other.
+    private var stems by mutableStateOf<List<Sound>>(emptyList())
+    private var separating by mutableStateOf(false)
+    private var stemProgress by mutableFloatStateOf(0f)
 
     private val builtInSounds: List<String> by lazy {
         assets.list(BUILT_IN_DIR).orEmpty().filterNot { it.endsWith(".txt") }.sorted()
@@ -94,7 +100,9 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    private fun useSound(s: Sound) {
+    /** keepStems: switching between stems of the same sound keeps the stem list. */
+    private fun useSound(s: Sound, keepStems: Boolean = false) {
+        if (!keepStems) stems = emptyList()
         NativeAudio.stopSample()
         NativeAudio.loadSample(s.samples, s.sampleRate)
         startLoc = 0f
@@ -240,6 +248,58 @@ class MainActivity : ComponentActivity() {
                     },
                     enabled = !recording,
                 ) { Text(if (samplePlaying) "Stop" else "Play") }
+
+                // Stems: split the sound into drums / bass / other, then pick one to work on.
+                if (stems.isEmpty()) {
+                    Button(
+                        onClick = {
+                            separating = true
+                            stemProgress = 0f
+                            status = "Separating stems..."
+                            scope.launch {
+                                val parts = withContext(Dispatchers.Default) {
+                                    NativeAudio.separateStems(s.samples, s.sampleRate)
+                                }
+                                if (sound === s) {
+                                    stems = listOf(
+                                        s,
+                                        Sound("${s.name} - Drums", parts[0], s.sampleRate),
+                                        Sound("${s.name} - Bass", parts[1], s.sampleRate),
+                                        Sound("${s.name} - Other", parts[2], s.sampleRate),
+                                    )
+                                    status = "Stems ready: tap one to hear it, analyse it, or chop it"
+                                }
+                                separating = false
+                            }
+                        },
+                        enabled = !recording && !separating,
+                    ) {
+                        Text(if (separating) "Separating ${(stemProgress * 100).toInt()}%" else "Separate stems")
+                    }
+                    LaunchedEffect(separating) {
+                        while (separating) {
+                            delay(200)
+                            stemProgress = NativeAudio.stemProgress()
+                        }
+                    }
+                } else {
+                    Text("Stems", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Full mix", "Drums", "Bass", "Other").forEachIndexed { i, label ->
+                            FilterChip(
+                                selected = sound === stems[i],
+                                onClick = {
+                                    if (samplePlaying) {
+                                        NativeAudio.stopSample()
+                                        samplePlaying = false
+                                    }
+                                    useSound(stems[i], keepStems = true)
+                                },
+                                label = { Text(label) },
+                            )
+                        }
+                    }
+                }
 
                 // Analyse: chop between the locators and sort each chop by sound type.
                 Text("Chop amount: ${(chopAmount * 100).toInt()}%", style = MaterialTheme.typography.titleSmall)

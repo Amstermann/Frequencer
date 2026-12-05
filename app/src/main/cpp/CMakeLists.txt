@@ -9,6 +9,10 @@ find_package(oboe REQUIRED CONFIG)
 add_library(frequncer SHARED
     Analyzer.cpp
     AudioEngine.cpp
+    StemSeparator.cpp
     jni_bridge.cpp)
+
+# Analysis and stem separation are heavy; optimise them even in debug builds.
+target_compile_options(frequncer PRIVATE -O2)
 
 target_link_libraries(frequncer oboe::oboe log)

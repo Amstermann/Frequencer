@@ -1,15 +1,24 @@
 #include <jni.h>
 
 #include <algorithm>
+#include <atomic>
 #include <memory>
 #include <vector>
 
 #include "Analyzer.h"
 #include "AudioEngine.h"
+#include "StemSeparator.h"
 
 namespace {
 std::unique_ptr<AudioEngine> engine;
+std::atomic<float> stemProgress{0.0f};
+
+jfloatArray toJava(JNIEnv* env, const std::vector<float>& v) {
+    jfloatArray a = env->NewFloatArray(static_cast<jsize>(v.size()));
+    if (a) env->SetFloatArrayRegion(a, 0, static_cast<jsize>(v.size()), v.data());
+    return a;
 }
+}  // namespace
 
 extern "C" {
 
@@ -96,6 +105,31 @@ Java_com_frequncer_app_NativeAudio_analyze(JNIEnv* env, jobject, jfloatArray dat
     jfloatArray result = env->NewFloatArray(static_cast<jsize>(out.size()));
     if (result) env->SetFloatArrayRegion(result, 0, static_cast<jsize>(out.size()), out.data());
     return result;
+}
+
+// Returns [drums, bass, other], each the same length as the input.
+JNIEXPORT jobjectArray JNICALL
+Java_com_frequncer_app_NativeAudio_separateStems(JNIEnv* env, jobject, jfloatArray data, jint sampleRate) {
+    stemProgress.store(0.0f);
+    const jsize n = env->GetArrayLength(data);
+    jfloat* ptr = env->GetFloatArrayElements(data, nullptr);
+    Stems stems;
+    if (ptr) {
+        stems = separateStems(ptr, static_cast<size_t>(n), sampleRate,
+                              [](float p) { stemProgress.store(p); });
+        env->ReleaseFloatArrayElements(data, ptr, JNI_ABORT);
+    }
+    jobjectArray result = env->NewObjectArray(3, env->FindClass("[F"), nullptr);
+    if (!result) return nullptr;
+    env->SetObjectArrayElement(result, 0, toJava(env, stems.drums));
+    env->SetObjectArrayElement(result, 1, toJava(env, stems.bass));
+    env->SetObjectArrayElement(result, 2, toJava(env, stems.other));
+    return result;
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_frequncer_app_NativeAudio_stemProgress(JNIEnv*, jobject) {
+    return stemProgress.load();
 }
 
 }  // extern "C"
