@@ -65,9 +65,45 @@ static void testPlayer() {
     assert(std::fabs(mono[0] - 0.1f) < 1e-6f);
 }
 
+static void testRange() {
+    SamplePlayer p;
+    std::vector<float> ramp(100);
+    for (size_t i = 0; i < ramp.size(); ++i) ramp[i] = static_cast<float>(i);
+    p.setSample(ramp);
+    assert(p.position() < 0);
+
+    // Plays only from 20% to 30%.
+    p.setRange(0.2f, 0.3f);
+    p.play();
+    std::vector<float> out(5, 0.0f);
+    p.render(out.data(), 5, 1);
+    assert(out[0] == 20.0f && out[4] == 24.0f);
+    assert(std::fabs(p.position() - 0.25f) < 1e-6f);
+    std::vector<float> rest(10, 0.0f);
+    p.render(rest.data(), 10, 1);
+    assert(rest[4] == 29.0f && rest[5] == 0.0f);  // stops at the end locator
+    assert(!p.isPlaying() && p.position() < 0);
+
+    // Reversed locators are swapped; out-of-range values are clamped.
+    p.setRange(0.9f, 0.5f);
+    p.play();
+    std::fill(out.begin(), out.end(), 0.0f);
+    p.render(out.data(), 1, 1);
+    assert(out[0] == 50.0f);
+    p.setRange(-1.0f, 2.0f);
+    p.play();
+    p.render(out.data(), 1, 1);
+    assert(p.position() > 0 && p.position() < 0.02f);
+
+    // stop() clears the position.
+    p.stop();
+    assert(p.position() < 0);
+}
+
 int main() {
     testResampler();
     testPlayer();
+    testRange();
     std::puts("Resampler and SamplePlayer tests passed");
     return 0;
 }

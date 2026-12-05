@@ -32,14 +32,16 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.max
+import kotlin.math.min
 
 class MainActivity : ComponentActivity() {
 
@@ -51,6 +53,11 @@ class MainActivity : ComponentActivity() {
     private var status by mutableStateOf("")
     private val recorder = Recorder()
     private var recording by mutableStateOf(false)
+
+    // Start/end locators and playhead, as fractions (0..1) of the loaded sound.
+    private var startLoc by mutableFloatStateOf(0f)
+    private var endLoc by mutableFloatStateOf(1f)
+    private var playhead by mutableFloatStateOf(-1f)
 
     private val builtInSounds: List<String> by lazy {
         assets.list(BUILT_IN_DIR).orEmpty().filterNot { it.endsWith(".txt") }.sorted()
@@ -82,6 +89,10 @@ class MainActivity : ComponentActivity() {
     private fun useSound(s: Sound) {
         NativeAudio.stopSample()
         NativeAudio.loadSample(s.samples, s.sampleRate)
+        startLoc = 0f
+        endLoc = 1f
+        playhead = -1f
+        NativeAudio.setSampleRange(startLoc, endLoc)
         sound = s
         status = "Loaded ${s.name} (%.1f s, %d Hz)".format(s.seconds, s.sampleRate)
     }
@@ -133,12 +144,17 @@ class MainActivity : ComponentActivity() {
             if (granted) startRecording() else status = "Microphone permission is needed to record"
         }
 
-        // The sample stops by itself at its end; poll so the button label follows.
+        // Follow the engine every frame while playing: playhead position, and stop
+        // when playback reaches the end locator.
         var samplePlaying by remember { mutableStateOf(false) }
         LaunchedEffect(samplePlaying) {
             while (samplePlaying) {
-                delay(100)
-                if (!NativeAudio.isSamplePlaying()) samplePlaying = false
+                withFrameNanos { }
+                playhead = NativeAudio.samplePosition()
+                if (!NativeAudio.isSamplePlaying()) {
+                    samplePlaying = false
+                    playhead = -1f
+                }
             }
         }
 
@@ -181,12 +197,31 @@ class MainActivity : ComponentActivity() {
             if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
 
             sound?.let { s ->
-                Waveform(s.samples, Modifier.fillMaxWidth())
+                WaveformEditor(
+                    samples = s.samples,
+                    start = startLoc,
+                    end = endLoc,
+                    playhead = playhead,
+                    onLocatorChange = { which, frac ->
+                        // Keep start before end.
+                        when (which) {
+                            Locator.START -> startLoc = min(frac, endLoc)
+                            Locator.END -> endLoc = max(frac, startLoc)
+                        }
+                        NativeAudio.setSampleRange(startLoc, endLoc)
+                    },
+                )
+                Text(
+                    "Start %.2f s   End %.2f s   (pinch to zoom, drag a flag to move it)"
+                        .format(startLoc * s.seconds, endLoc * s.seconds),
+                    style = MaterialTheme.typography.bodySmall,
+                )
                 Button(
                     onClick = {
                         if (samplePlaying) {
                             NativeAudio.stopSample()
                             samplePlaying = false
+                            playhead = -1f
                         } else {
                             NativeAudio.playSample()
                             samplePlaying = true

@@ -1,11 +1,14 @@
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <mutex>
 #include <utility>
 #include <vector>
 
-// Plays one mono sample, mixed into the output buffer.
+// Plays one mono sample between a start and end locator, mixed into the output buffer.
+// Locators and the play position are fractions of the sample length (0..1), so they
+// don't depend on the sample rate.
 // setSample() runs on the UI thread; render() runs on the audio thread and never
 // blocks or frees memory: if the UI thread holds the lock, that block is skipped.
 class SamplePlayer {
@@ -16,17 +19,32 @@ public:
             std::lock_guard<std::mutex> guard(lock_);
             playing_.store(false);
             position_ = 0;
+            positionFrac_.store(-1.0f);
             old.swap(data_);
             data_ = std::move(data);
         }
         // `old` is freed here, outside the lock, on the calling (UI) thread.
     }
 
+    void setRange(float start, float end) {
+        start = std::clamp(start, 0.0f, 1.0f);
+        end = std::clamp(end, 0.0f, 1.0f);
+        if (end < start) std::swap(start, end);
+        startFrac_.store(start);
+        endFrac_.store(end);
+    }
+
+    // Current play position as a fraction of the sample, or -1 when not playing.
+    float position() const { return positionFrac_.load(); }
+
     void play() {
         restart_.store(true);
         playing_.store(true);
     }
-    void stop() { playing_.store(false); }
+    void stop() {
+        playing_.store(false);
+        positionFrac_.store(-1.0f);
+    }
     bool isPlaying() const { return playing_.load(); }
 
     // Adds the sample to an interleaved buffer.
@@ -34,14 +52,21 @@ public:
         if (!playing_.load()) return;
         std::unique_lock<std::mutex> guard(lock_, std::try_to_lock);
         if (!guard.owns_lock()) return;
-        if (restart_.exchange(false)) position_ = 0;
-
         const size_t size = data_.size();
-        for (int i = 0; i < numFrames && position_ < size; ++i, ++position_) {
+        const size_t end = static_cast<size_t>(endFrac_.load() * static_cast<float>(size));
+        if (restart_.exchange(false))
+            position_ = static_cast<size_t>(startFrac_.load() * static_cast<float>(size));
+
+        for (int i = 0; i < numFrames && position_ < end; ++i, ++position_) {
             const float s = data_[position_];
             for (int c = 0; c < channels; ++c) out[i * channels + c] += s;
         }
-        if (position_ >= size) playing_.store(false);
+        if (position_ >= end) {
+            playing_.store(false);
+            positionFrac_.store(-1.0f);
+        } else {
+            positionFrac_.store(static_cast<float>(position_) / static_cast<float>(size));
+        }
     }
 
 private:
@@ -50,4 +75,7 @@ private:
     size_t position_ = 0;
     std::atomic<bool> playing_{false};
     std::atomic<bool> restart_{false};
+    std::atomic<float> startFrac_{0.0f};
+    std::atomic<float> endFrac_{1.0f};
+    std::atomic<float> positionFrac_{-1.0f};
 };

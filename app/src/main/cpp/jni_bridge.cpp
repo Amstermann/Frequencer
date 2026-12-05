@@ -55,4 +55,14 @@ Java_com_frequncer_app_NativeAudio_isSamplePlaying(JNIEnv*, jobject) {
     return engine && engine->isSamplePlaying() ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_setSampleRange(JNIEnv*, jobject, jfloat start, jfloat end) {
+    if (engine) engine->setSampleRange(start, end);
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_frequncer_app_NativeAudio_samplePosition(JNIEnv*, jobject) {
+    return engine ? engine->samplePosition() : -1.0f;
+}
+
 }  // extern "C"

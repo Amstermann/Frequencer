@@ -16,4 +16,10 @@ object NativeAudio {
     external fun playSample()
     external fun stopSample()
     external fun isSamplePlaying(): Boolean
+
+    /** Start and end locators as fractions (0..1) of the loaded sample. */
+    external fun setSampleRange(start: Float, end: Float)
+
+    /** Play position as a fraction of the sample, or -1 when not playing. */
+    external fun samplePosition(): Float
 }

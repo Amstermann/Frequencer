@@ -2,59 +2,207 @@ package com.frequncer.app
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
-/** Min/max peak per column, so a long sound draws fast at any width. */
-fun peaks(samples: FloatArray, columns: Int): Array<FloatArray> {
-    val mins = FloatArray(columns)
-    val maxs = FloatArray(columns)
-    if (samples.isEmpty() || columns <= 0) return arrayOf(mins, maxs)
-    for (c in 0 until columns) {
-        val start = (c.toLong() * samples.size / columns).toInt()
-        val end = max(start + 1, ((c + 1).toLong() * samples.size / columns).toInt()).coerceAtMost(samples.size)
+/**
+ * Min/max summary of a sound in fixed-size buckets, so drawing stays fast at any zoom:
+ * zoomed out we combine buckets, zoomed in we read the raw samples.
+ */
+class PeakSummary(val samples: FloatArray) {
+    val bucketSize = max(1, samples.size / 16_384)
+    private val count = (samples.size + bucketSize - 1) / bucketSize
+    private val mins = FloatArray(count)
+    private val maxs = FloatArray(count)
+
+    init {
+        for (b in 0 until count) {
+            var lo = 0f
+            var hi = 0f
+            val end = min(samples.size, (b + 1) * bucketSize)
+            for (i in b * bucketSize until end) {
+                lo = min(lo, samples[i])
+                hi = max(hi, samples[i])
+            }
+            mins[b] = lo
+            maxs[b] = hi
+        }
+    }
+
+    /** Min and max of samples [from, to). */
+    fun range(from: Int, to: Int, out: FloatArray) {
         var lo = 0f
         var hi = 0f
-        for (i in start until end) {
-            lo = min(lo, samples[i])
-            hi = max(hi, samples[i])
+        val a = from.coerceIn(0, samples.size)
+        val z = to.coerceIn(a, samples.size)
+        if (z - a >= bucketSize * 2) {
+            for (b in a / bucketSize until min(count, (z + bucketSize - 1) / bucketSize)) {
+                lo = min(lo, mins[b])
+                hi = max(hi, maxs[b])
+            }
+        } else {
+            for (i in a until z) {
+                lo = min(lo, samples[i])
+                hi = max(hi, samples[i])
+            }
         }
-        mins[c] = lo
-        maxs[c] = hi
+        out[0] = lo
+        out[1] = hi
     }
-    return arrayOf(mins, maxs)
 }
 
+enum class Locator { START, END }
+
+/**
+ * Waveform with start/end locators and a playhead.
+ * - One finger near a locator drags it; one finger elsewhere scrolls when zoomed in.
+ * - Two fingers pinch to zoom and drag to scroll.
+ * Positions are fractions (0..1) of the sound.
+ */
 @Composable
-fun Waveform(samples: FloatArray, modifier: Modifier = Modifier, color: Color = Color(0xFF7FD8BE)) {
-    // 1000 columns is plenty for a phone screen; recomputed only when the sound changes.
-    val p = remember(samples) { peaks(samples, 1000) }
+fun WaveformEditor(
+    samples: FloatArray,
+    start: Float,
+    end: Float,
+    playhead: Float,
+    onLocatorChange: (Locator, Float) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val summary = remember(samples) { PeakSummary(samples) }
+    // Visible window: [viewStart, viewStart + 1/zoom]. Reset when the sound changes.
+    var zoom by remember(samples) { mutableFloatStateOf(1f) }
+    var viewStart by remember(samples) { mutableFloatStateOf(0f) }
+    // Allow zooming in until roughly 4 samples fill the screen width per 1000 px.
+    val maxZoom = max(1f, samples.size / 250f)
+    val grabRadius = with(LocalDensity.current) { 28.dp.toPx() }
+
+    val currentStart by rememberUpdatedState(start)
+    val currentEnd by rememberUpdatedState(end)
+    val onChange by rememberUpdatedState(onLocatorChange)
+
+    fun clampView() {
+        viewStart = viewStart.coerceIn(0f, 1f - 1f / zoom)
+    }
+
     Canvas(
         modifier
             .fillMaxWidth()
-            .height(160.dp)
-            .background(Color(0xFF1B1F24)),
+            .height(180.dp)
+            .background(Color(0xFF1B1F24))
+            .pointerInput(samples) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    val width = size.width.toFloat()
+                    fun fracAt(x: Float) = (viewStart + x / width / zoom).coerceIn(0f, 1f)
+                    fun xOf(frac: Float) = (frac - viewStart) * zoom * width
+
+                    // Which locator (if any) the finger landed on.
+                    val dStart = abs(down.position.x - xOf(currentStart))
+                    val dEnd = abs(down.position.x - xOf(currentEnd))
+                    var dragging: Locator? = when {
+                        min(dStart, dEnd) > grabRadius -> null
+                        dStart <= dEnd -> Locator.START
+                        else -> Locator.END
+                    }
+
+                    do {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.size >= 2) {
+                            dragging = null  // a second finger turns the gesture into zoom
+                            val centroid = event.calculateCentroid(useCurrent = true)
+                            val anchor = fracAt(centroid.x)
+                            zoom = (zoom * event.calculateZoom()).coerceIn(1f, maxZoom)
+                            viewStart = anchor - centroid.x / width / zoom
+                            viewStart -= event.calculatePan().x / width / zoom
+                            clampView()
+                            event.changes.forEach { it.consume() }
+                        } else if (pressed.size == 1) {
+                            val change = pressed[0]
+                            val target = dragging
+                            if (target != null) {
+                                onChange(target, fracAt(change.position.x))
+                            } else {
+                                viewStart -= (change.position.x - change.previousPosition.x) / width / zoom
+                                clampView()
+                            }
+                            change.consume()
+                        }
+                    } while (event.changes.any { it.pressed })
+                }
+            },
     ) {
-        val mid = size.height / 2
-        val cols = p[0].size
-        val step = size.width / cols
-        for (c in 0 until cols) {
-            val x = c * step
-            drawLine(
-                color,
-                Offset(x, mid - p[1][c] * mid),
-                Offset(x, mid - p[0][c] * mid),
-                strokeWidth = max(1f, step),
-            )
+        val w = size.width
+        val h = size.height
+        val mid = h / 2
+        val visible = 1f / zoom
+        fun xOf(frac: Float) = (frac - viewStart) / visible * w
+
+        // Waveform: one min/max line per pixel column.
+        val out = FloatArray(2)
+        val first = viewStart * samples.size
+        val perPx = visible * samples.size / w
+        val wave = Color(0xFF7FD8BE)
+        var x = 0
+        while (x < w.toInt()) {
+            val from = (first + x * perPx).toInt()
+            val to = max(from + 1, (first + (x + 1) * perPx).toInt())
+            summary.range(from, to, out)
+            drawLine(wave, Offset(x.toFloat(), mid - out[1] * mid), Offset(x.toFloat(), mid - out[0] * mid), 1f)
+            x++
         }
-        drawLine(Color(0x55FFFFFF), Offset(0f, mid), Offset(size.width, mid))
+        drawLine(Color(0x33FFFFFF), Offset(0f, mid), Offset(w, mid))
+
+        // Dim everything outside the start..end region.
+        val shade = Color(0x99000000)
+        val xs = xOf(start).coerceIn(0f, w)
+        val xe = xOf(end).coerceIn(0f, w)
+        if (xs > 0f) drawRect(shade, Offset.Zero, Size(xs, h))
+        if (xe < w) drawRect(shade, Offset(xe, 0f), Size(w - xe, h))
+
+        // Locators with a grab handle at the top.
+        val handle = 14.dp.toPx()
+        fun locator(frac: Float, color: Color) {
+            val lx = xOf(frac)
+            if (lx < -handle || lx > w + handle) return
+            drawLine(color, Offset(lx, 0f), Offset(lx, h), 3f)
+            drawRect(color, Offset(lx - handle / 2, 0f), Size(handle, handle))
+        }
+        locator(start, Color(0xFF4CAF50))
+        locator(end, Color(0xFFE53935))
+
+        // Playhead.
+        if (playhead >= 0f) {
+            val px = xOf(playhead)
+            if (px in 0f..w) drawLine(Color.White, Offset(px, 0f), Offset(px, h), 2f)
+        }
+
+        // Zoom indicator: where the visible window sits in the whole sound.
+        if (zoom > 1.01f) {
+            val barY = h - 4.dp.toPx()
+            drawLine(Color(0x55FFFFFF), Offset(0f, barY), Offset(w, barY), 4f)
+            drawLine(Color.White, Offset(viewStart * w, barY), Offset((viewStart + visible) * w, barY), 4f)
+        }
     }
 }

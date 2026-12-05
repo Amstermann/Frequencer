@@ -22,6 +22,8 @@ public:
     void playSample() { player_.play(); }
     void stopSample() { player_.stop(); }
     bool isSamplePlaying() const { return player_.isPlaying(); }
+    void setSampleRange(float start, float end) { player_.setRange(start, end); }
+    float samplePosition() const { return player_.position(); }
 
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream* stream,
                                           void* audioData,
