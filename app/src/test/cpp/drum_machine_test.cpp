@@ -52,6 +52,42 @@ void testSequencer() {
     std::puts("sequencer: 32 steps on time");
 }
 
+void testFeel() {
+    // 120 BPM at 48 kHz: 6000 frames per step. Feel on: every step 60 ms (2880 frames) later,
+    // plus its own offset: step 2 swung 30 ms late, step 1 rushed 20 ms early.
+    StepSequencer seq;
+    seq.setBpm(120);
+    seq.setStepOffset(2, 30.0f);
+    seq.setStepOffset(1, -20.0f);
+    seq.setStepOffset(5, 500.0f);  // clamped to 60 ms
+    seq.setVelocity(0, 2, 0.4f);
+    assert(seq.velocity(0, 2) == 1.0f);  // feel off: full loudness
+    seq.setFeelOn(true);
+    assert(std::fabs(seq.velocity(0, 2) - 0.4f) < 1e-6f && seq.velocity(1, 2) == 1.0f);
+    seq.play();
+    std::vector<long> at;
+    std::vector<int> steps;
+    long frame = 0;
+    for (int b = 0; b < 400; ++b) {
+        seq.process(480, 48000, [&](int off, int st) {
+            assert(off >= 0 && off < 480);
+            at.push_back(frame + off);
+            steps.push_back(st);
+        });
+        frame += 480;
+    }
+    const long lead = 2880;
+    for (size_t i = 0; i < 16; ++i) {
+        assert(steps[i] == static_cast<int>(i));
+        long expect = static_cast<long>(i) * 6000 + lead;
+        if (i == 1) expect -= 960;
+        if (i == 2) expect += 1440;
+        if (i == 5) expect += 2880;
+        assert(std::labs(at[i] - expect) <= 1);
+    }
+    std::puts("groove feel: steps early/late as set, loudness per row and step");
+}
+
 uint32_t be(const std::vector<uint8_t>& b, size_t at, int n) {
     uint32_t v = 0;
     for (int i = 0; i < n; ++i) v = (v << 8) | b[at + i];
@@ -138,6 +174,7 @@ void testLoopAndWav() {
 
 int main() {
     testSequencer();
+    testFeel();
     testMidi();
     testLoopAndWav();
     std::puts("Drum machine tests passed");

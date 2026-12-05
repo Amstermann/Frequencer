@@ -41,7 +41,14 @@ import java.io.File
  * ([found], -1 = none, used to clean it up) and the category it is in now ([drum], an index
  * into [DrumType.entries], which the user can change).
  */
-data class HitMark(val start: Int, val end: Int, val found: Int, val drum: Int) {
+data class HitMark(
+    val start: Int,
+    val end: Int,
+    val found: Int,
+    val drum: Int,
+    // Where it is saved in my sounds (null = not saved).
+    val file: File? = null,
+) {
     val category: DrumType get() = DrumType.entries.getOrElse(drum) { DrumType.OTHER }
 }
 
@@ -90,6 +97,7 @@ fun HitGrid(
     source: Sound,
     library: SoundLibrary,
     onCategory: (index: Int, DrumType) -> Unit,
+    onSave: (index: Int) -> Unit,
     onStatus: (String) -> Unit,
 ) {
     // Filter: null = all. Starts on kicks so the grid isn't huge.
@@ -124,10 +132,15 @@ fun HitGrid(
         if (sel != null && sound != null) {
             Text("${sel.category.label} ${numberInCategory.getOrElse(selected) { 0 }}: put it in (or hold a square)", style = MaterialTheme.typography.bodySmall)
             CategoryButtons(sel.category) { onCategory(selected, it) }
-            Button(onClick = {
-                val f: File = library.save(sel.category, sound, source.sampleRate)
-                onStatus("Saved \"${f.nameWithoutExtension}\" in my sounds / ${sel.category.label}")
-            }) { Text("Add to my sounds as ${sel.category.label}") }
+            if (sel.file != null) {
+                Text(
+                    "Saved in my sounds as ${sel.file.nameWithoutExtension} (moves with its category)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.Gray,
+                )
+            } else {
+                Button(onClick = { onSave(selected) }) { Text("Add to my sounds as ${sel.category.label}") }
+            }
         }
         Text("Tap a square to hear it, hold it to change its category", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

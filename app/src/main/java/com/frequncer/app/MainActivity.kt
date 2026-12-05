@@ -417,12 +417,93 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Puts a sound in my sounds under [type]: moves its file if it was saved already, else
+     * saves it. Null if there was nothing to save or it failed.
+     */
+    private fun fileInMySounds(old: java.io.File?, type: DrumType, audio: () -> Pair<FloatArray, Int>): java.io.File? =
+        runCatching {
+            if (old != null && old.exists()) library.move(old, type)
+            else audio().let { (x, rate) -> if (x.isEmpty()) null else library.save(type, x, rate) }
+        }.onFailure { status = "Could not save in my sounds: ${it.message}" }.getOrNull()
+
+    /** Undoes [fileInMySounds]: back to the folder it was in, or removed if it wasn't saved. */
+    private fun restoreFile(cur: java.io.File?, prev: java.io.File?, prevType: DrumType): java.io.File? = when {
+        cur == null || !cur.exists() -> prev
+        prev != null -> runCatching { library.move(cur, prevType) }.getOrDefault(cur)
+        else -> {
+            library.delete(cur)
+            null
+        }
+    }
+
+    /** A drum machine pad that is still empty gets the sound just saved in its category. */
+    private fun fillEmptyPad(type: DrumType, f: java.io.File) {
+        if (drumMachine.kit.getOrNull(type.ordinal) == null) {
+            runCatching { drumMachine.setSound(type.ordinal, library.load(f)) }
+        }
+    }
+
+    private fun hitAudio(h: HitMark): Pair<FloatArray, Int> {
+        val src = hitSource ?: return FloatArray(0) to 44100
+        return NativeAudio.cleanHit(src.samples, src.sampleRate, h.start, h.end, h.found) to src.sampleRate
+    }
+
+    /** Moves a hit to another category and saves it there in my sounds (undoable). */
     private fun setHitCategory(index: Int, type: DrumType) {
-        val before = hitMarks
-        val h = before.getOrNull(index) ?: return
+        val h = hitMarks.getOrNull(index) ?: return
         if (h.drum == type.ordinal) return
-        val after = before.toMutableList().also { it[index] = h.copy(drum = type.ordinal) }
-        undo.run("Hit ${index + 1} to ${type.label}", HITS_SCOPE, { hitMarks = before }, { hitMarks = after })
+        undo.run("${h.category.label} to ${type.label}", HITS_SCOPE, {
+            hitMarks.getOrNull(index)?.let { cur ->
+                val f = restoreFile(cur.file, h.file, h.category)
+                hitMarks = hitMarks.toMutableList().also { it[index] = cur.copy(drum = h.drum, file = f) }
+            }
+        }, {
+            hitMarks.getOrNull(index)?.let { cur ->
+                val f = fileInMySounds(cur.file, type) { hitAudio(cur) }
+                hitMarks = hitMarks.toMutableList().also { it[index] = cur.copy(drum = type.ordinal, file = f) }
+                if (f != null) {
+                    fillEmptyPad(type, f)
+                    status = "Saved in my sounds as ${f.nameWithoutExtension}"
+                }
+            }
+        })
+    }
+
+    /** Saves a hit in my sounds in its current category. */
+    private fun saveHit(index: Int) {
+        val h = hitMarks.getOrNull(index) ?: return
+        val f = fileInMySounds(h.file, h.category) { hitAudio(h) } ?: return
+        hitMarks = hitMarks.toMutableList().also { it[index] = h.copy(file = f) }
+        fillEmptyPad(h.category, f)
+        status = "Saved in my sounds as ${f.nameWithoutExtension}"
+    }
+
+    private fun chopAudio(c: Chop, src: Sound): Pair<FloatArray, Int> {
+        val a = (c.start * src.samples.size).toInt().coerceIn(0, src.samples.size)
+        val b = (c.end * src.samples.size).toInt().coerceIn(a, src.samples.size)
+        return src.samples.copyOfRange(a, b) to src.sampleRate
+    }
+
+    /** Moves an analysed sound to another category and saves it there in my sounds (undoable). */
+    private fun setChopCategory(index: Int, type: DrumType, src: Sound) {
+        val c = chops.getOrNull(index) ?: return
+        if (c.category == type) return
+        undo.run("${c.category.label} to ${type.label}", SOUND_SCOPE, {
+            chops.getOrNull(index)?.let { cur ->
+                val f = restoreFile(cur.file, c.file, c.category)
+                chops = chops.toMutableList().also { it[index] = cur.copy(userCategory = c.userCategory, file = f) }
+            }
+        }, {
+            chops.getOrNull(index)?.let { cur ->
+                val f = fileInMySounds(cur.file, type) { chopAudio(cur, src) }
+                chops = chops.toMutableList().also { it[index] = cur.copy(userCategory = type, file = f) }
+                if (f != null) {
+                    fillEmptyPad(type, f)
+                    status = "Saved in my sounds as ${f.nameWithoutExtension}"
+                }
+            }
+        })
     }
 
     private fun startRecording() {
@@ -787,7 +868,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val source = hitSource
                 if (hitMarks.isNotEmpty() && source != null) {
-                    HitGrid(hitMarks, source, library, onCategory = { i, t -> setHitCategory(i, t) }) { status = it }
+                    HitGrid(hitMarks, source, library, onCategory = { i, t -> setHitCategory(i, t) }, onSave = { saveHit(it) }) { status = it }
                     Button(
                         onClick = { makeKitFromCategories(scope, source) },
                         enabled = !buildingKit && !separating,
@@ -842,20 +923,23 @@ class MainActivity : ComponentActivity() {
                 chops.getOrNull(selectedChop)?.let { chop ->
                     val n = selectedChop
                     Text("${chop.category.label}: put it in", style = MaterialTheme.typography.bodySmall)
-                    CategoryButtons(chop.category) { t ->
-                        if (t != chop.category) {
-                            val new = chops.toMutableList().also { it[n] = chop.copy(userCategory = t) }
-                            setChops("Sound to ${t.label}", new)
-                        }
+                    CategoryButtons(chop.category) { t -> setChopCategory(n, t, s) }
+                    if (chop.file != null) {
+                        Text(
+                            "Saved in my sounds as ${chop.file.nameWithoutExtension} (moves with its category)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.Gray,
+                        )
+                    } else {
+                        Button(onClick = {
+                            val f = fileInMySounds(null, chop.category) { chopAudio(chop, s) }
+                            if (f != null) {
+                                chops = chops.toMutableList().also { it[n] = chop.copy(file = f) }
+                                fillEmptyPad(chop.category, f)
+                                status = "Saved in my sounds as ${f.nameWithoutExtension}"
+                            }
+                        }) { Text("Add to my sounds as ${chop.category.label}") }
                     }
-                    Button(onClick = {
-                        val a = (chop.start * s.samples.size).toInt().coerceIn(0, s.samples.size)
-                        val b = (chop.end * s.samples.size).toInt().coerceIn(a, s.samples.size)
-                        if (b > a) {
-                            val f = library.save(chop.category, s.samples.copyOfRange(a, b), s.sampleRate)
-                            status = "Saved \"${f.nameWithoutExtension}\" in my sounds / ${chop.category.label}"
-                        }
-                    }) { Text("Add to my sounds as ${chop.category.label}") }
                 }
                 // Found sounds, in the 6 categories. Tap one to hear it, then put it in any
                 // category or add it to my sounds.
@@ -1108,7 +1192,9 @@ class MainActivity : ComponentActivity() {
                             Groove(NativeAudio.detectGroove(drums.samples, drums.sampleRate, amount, t.raw), if (t.found) t.bpm else 120f, drums.name)
                         }
                         groove = g
-                        status = "Groove found: ${g.summary}"
+                        // The groove sequences the drum machine: pattern, tempo, timing and loudness.
+                        drumMachine.edit("Groove into drum machine") { drumMachine.useGroove(g) }
+                        status = "Groove found (${g.summary}) and put in the drum machine with its feel"
                     } catch (e: Throwable) {
                         status = "Finding the groove failed: ${e.message}"
                     } finally {
@@ -1164,11 +1250,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }) { Text("Groove template") }
                 OutlinedButton(onClick = {
-                    drumMachine.edit("Groove to drum machine") {
-                        drumMachine.setPattern(g.pattern)
-                        drumMachine.changeBpm(g.bpm.coerceIn(60f, 200f).toInt().toFloat())
-                    }
-                    status = "The groove's first-bar pattern and tempo are in the drum machine"
+                    drumMachine.edit("Groove to drum machine") { drumMachine.useGroove(g) }
+                    status = "The groove's pattern, tempo and feel are in the drum machine"
                 }) { Text("Groove to drum machine") }
             }
         }

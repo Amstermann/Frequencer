@@ -53,6 +53,12 @@ object NativeAudio {
     external fun seqPlay()
     external fun seqStop()
     /** Step being heard now, or -1 when stopped. */
+    /**
+     * Groove feel for the drum machine: [offsetsMs] = timing of each of the 16 steps (late > 0),
+     * [velocities] = loudness 0..1 for 6 rows x 16 steps (0 = full).
+     */
+    external fun seqSetFeel(on: Boolean, offsetsMs: FloatArray, velocities: FloatArray)
+
     external fun seqCurrentStep(): Int
 
     /** Mono 16-bit WAV file bytes. */

@@ -406,6 +406,19 @@ std::vector<uint32_t> groovePattern(const std::vector<GrooveHit>& hits, const Te
     return rows;
 }
 
+std::vector<float> grooveVelocities(const std::vector<GrooveHit>& hits, const TempoInfo& tempo) {
+    std::vector<float> sum(static_cast<size_t>(kExportRows) * 16, 0.0f), count(sum.size(), 0.0f);
+    for (const GrooveHit& h : hits) {
+        const long q = std::lround(beatPosition(tempo, h.seconds) * 4.0);
+        const size_t i = static_cast<size_t>(std::clamp(h.drum, 0, kExportRows - 1)) * 16 +
+                         static_cast<size_t>(((q % 16) + 16) % 16);
+        sum[i] += h.velocity;
+        count[i] += 1.0f;
+    }
+    for (size_t i = 0; i < sum.size(); ++i) sum[i] = count[i] > 0 ? sum[i] / count[i] : 0.0f;
+    return sum;
+}
+
 std::vector<SongPart> detectSongParts(const float* x, size_t n, int sampleRate, const TempoInfo& tempo) {
     std::vector<SongPart> parts;
     const double length = static_cast<double>(n) / sampleRate;

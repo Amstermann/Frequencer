@@ -100,7 +100,10 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream,
     seq_.process(numFrames, stream->getSampleRate(), [&](int at, int step) {
         renderPads(at);
         for (int row = 0; row < StepSequencer::kRows; ++row)
-            if (seq_.step(row, step)) pads_[row].play();
+            if (seq_.step(row, step)) {
+                pads_[row].setGain(seq_.velocity(row, step));
+                pads_[row].play();
+            }
     });
     renderPads(numFrames);
     for (int i = 0; i < numFrames * channels; ++i) out[i] = std::clamp(out[i], -1.0f, 1.0f);

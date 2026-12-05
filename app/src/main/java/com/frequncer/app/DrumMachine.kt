@@ -77,6 +77,11 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
         private set
     var savedKits by mutableStateOf<List<SavedKit>>(emptyList())
         private set
+    /** Groove feel taken from a song (timing + loudness per step), null = straight. */
+    var feel by mutableStateOf<GrooveFeel?>(null)
+        private set
+    var feelOn by mutableStateOf(false)
+        private set
 
     init {
         // A basic beat so Play makes sense straight away: kick 1 and 3, snare 2 and 4, 8th hats.
@@ -85,14 +90,29 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
         refreshKits()
     }
 
-    private class State(val kit: List<KitSound?>, val rows: List<Int>, val bpm: Float)
+    private class State(val kit: List<KitSound?>, val rows: List<Int>, val bpm: Float, val feel: GrooveFeel?, val feelOn: Boolean)
 
-    private fun state() = State(kit, rows, bpm)
+    private fun state() = State(kit, rows, bpm, feel, feelOn)
 
     private fun restore(s: State) {
         s.kit.forEachIndexed { i, k -> if (k !== kit[i]) setSound(i, k) }
         if (s.rows != rows) setPattern(s.rows)
         if (s.bpm != bpm) changeBpm(s.bpm)
+        if (s.feel !== feel || s.feelOn != feelOn) setFeel(s.feel, s.feelOn)
+    }
+
+    /** Plays the pattern with this groove's timing and loudness (or straight with null / off). */
+    fun setFeel(f: GrooveFeel?, on: Boolean = f != null) {
+        feel = f
+        feelOn = on && f != null
+        NativeAudio.seqSetFeel(feelOn, f?.offsetsMs ?: FloatArray(16), f?.velocities ?: FloatArray(96))
+    }
+
+    /** The drum machine plays a song's groove: its pattern, tempo, timing and loudness. */
+    fun useGroove(g: Groove) {
+        setPattern(g.pattern)
+        changeBpm(g.bpm.coerceIn(60f, 200f).toInt().toFloat())
+        setFeel(GrooveFeel(g.source, g.offsetsMs, g.velocities))
     }
 
     /** Runs [block] as one undoable change called [label]. */
@@ -100,7 +120,9 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
         val before = state()
         val result = block()
         val after = state()
-        if (after.kit != before.kit || after.rows != before.rows || after.bpm != before.bpm) {
+        if (after.kit != before.kit || after.rows != before.rows || after.bpm != before.bpm ||
+            after.feel !== before.feel || after.feelOn != before.feelOn
+        ) {
             undo.add(label, "drums", { restore(before) }, { restore(after) })
         }
         return result
@@ -203,6 +225,9 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
     }
 }
 
+/** Timing (ms per step) and loudness (6 rows x 16 steps) of a groove found in [source]. */
+class GrooveFeel(val source: String, val offsetsMs: FloatArray, val velocities: FloatArray)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DrumMachineScreen(dm: DrumMachine, onStatus: (String) -> Unit) {
@@ -290,6 +315,15 @@ fun DrumMachineScreen(dm: DrumMachine, onStatus: (String) -> Unit) {
             }
         }
 
+        // Groove feel from a song: on/off.
+        dm.feel?.let { f ->
+            FilterChip(
+                selected = dm.feelOn,
+                onClick = { dm.edit(if (dm.feelOn) "Groove feel off" else "Groove feel on") { dm.setFeel(f, !dm.feelOn) } },
+                label = { Text("Groove feel of ${f.source.take(30)}") },
+            )
+        }
+
         // Pattern: one row per drum, 16 steps; beats shaded in fours, the playing step lit.
         Text("Pattern", style = MaterialTheme.typography.titleSmall)
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -304,7 +338,14 @@ fun DrumMachineScreen(dm: DrumMachine, onStatus: (String) -> Unit) {
                                 .padding(end = if (s % 4 == 3) 3.dp else 1.dp)
                                 .size(width = 17.dp, height = 26.dp)
                                 .clip(RoundedCornerShape(3.dp))
-                                .background(if (on) Color(type.color) else base)
+                                .background(
+                                    if (!on) base
+                                    else {
+                                        // With groove feel, quieter hits are paler.
+                                        val v = dm.feel?.velocities?.getOrNull(row * 16 + s)?.takeIf { dm.feelOn && it > 0f } ?: 1f
+                                        Color(type.color).copy(alpha = 0.35f + 0.65f * v)
+                                    },
+                                )
                                 .then(if (s == step) Modifier.border(2.dp, Color.White, RoundedCornerShape(3.dp)) else Modifier)
                                 .clickable { dm.edit("${type.label} step ${s + 1}") { dm.toggle(row, s) } },
                         )

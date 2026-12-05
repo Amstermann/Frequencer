@@ -60,6 +60,23 @@ class SoundLibrary(private val context: Context) {
         return file
     }
 
+    /** Moves a saved sound to another drum's folder (as the next "Snare 5" etc.). */
+    fun move(file: File, type: DrumType): File {
+        if (file.parentFile == folder(type)) return file
+        val dir = folder(type)
+        var n = sounds(type).size + 1
+        var target: File
+        do {
+            target = File(dir, "${type.label} $n.wav")
+            n++
+        } while (target.exists())
+        if (!file.renameTo(target)) {
+            file.copyTo(target)
+            file.delete()
+        }
+        return target
+    }
+
     fun load(file: File): KitSound {
         val s = AudioDecoder.decodeFile(file)
         return KitSound(file.nameWithoutExtension, s.samples, s.sampleRate, file)

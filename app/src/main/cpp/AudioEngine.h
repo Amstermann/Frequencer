@@ -36,7 +36,10 @@ public:
     static constexpr int kPreviewPad = 6;
     void loadPad(int pad, const float* data, size_t numFrames, int sampleRate);
     void triggerPad(int pad) {
-        if (pad >= 0 && pad < kPadCount) pads_[pad].play();
+        if (pad >= 0 && pad < kPadCount) {
+            pads_[pad].setGain(1.0f);
+            pads_[pad].play();
+        }
     }
 
     // Drum machine: plays the kit pads from a 16-step pattern.

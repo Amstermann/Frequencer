@@ -89,6 +89,10 @@ class Groove(raw: Array<Any>, val bpm: Float, val source: String) {
     /** Step masks for the 6 drum machine rows. */
     val pattern = (raw[3] as IntArray).toList()
     val hitsPerDrum = (raw[4] as IntArray).toList()
+    /** Loudness 0..1 of each drum row on each step (6 x 16, 0 = never played there). */
+    val velocities = raw[5] as FloatArray
+    /** Timing of each of the 16 steps in ms (late > 0). */
+    val offsetsMs = FloatArray(16) { template[3 * it] }
 
     /** The groove template as JSON, for other apps or later use. */
     fun templateJson(): String {

@@ -41,6 +41,9 @@ public:
         if (playing_.load()) restart_.store(true);
     }
 
+    // Loudness (0..1) for the next renders, e.g. a drum hit's velocity.
+    void setGain(float g) { gain_.store(std::clamp(g, 0.0f, 1.0f)); }
+
     // Looping: at the end locator, play goes on from the start locator instead of stopping.
     void setLooping(bool on) { looping_.store(on); }
     bool isLooping() const { return looping_.load(); }
@@ -73,13 +76,14 @@ public:
         }
 
         const bool loop = looping_.load();
+        const float gain = gain_.load();
         const size_t loopStart = std::min(end, static_cast<size_t>(startFrac_.load() * static_cast<float>(size)));
         for (int i = 0; i < numFrames; ++i, ++position_) {
             if (position_ >= end) {
                 if (!loop || end <= loopStart) break;
                 position_ = loopStart;
             }
-            const float s = data_[position_];
+            const float s = data_[position_] * gain;
             for (int c = 0; c < channels; ++c) out[i * channels + c] += s;
         }
         if (position_ >= end && !(loop && end > loopStart)) {
@@ -97,6 +101,7 @@ private:
     std::atomic<bool> playing_{false};
     std::atomic<bool> restart_{false};
     std::atomic<bool> looping_{false};
+    std::atomic<float> gain_{1.0f};
     std::atomic<float> startFrac_{0.0f};
     std::atomic<float> endFrac_{1.0f};
     std::atomic<float> positionFrac_{-1.0f};

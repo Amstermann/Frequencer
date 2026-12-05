@@ -21,6 +21,12 @@ std::atomic<float> analyzeProgress{0.0f};
 std::atomic<float> drumKitProgress{0.0f};
 std::atomic<float> grooveProgress{0.0f};
 
+std::vector<float> readFloats(JNIEnv* env, jfloatArray data) {
+    std::vector<float> v(data ? static_cast<size_t>(env->GetArrayLength(data)) : 0);
+    if (!v.empty()) env->GetFloatArrayRegion(data, 0, static_cast<jsize>(v.size()), v.data());
+    return v;
+}
+
 jfloatArray toJava(JNIEnv* env, const std::vector<float>& v) {
     jfloatArray a = env->NewFloatArray(static_cast<jsize>(v.size()));
     if (a) env->SetFloatArrayRegion(a, 0, static_cast<jsize>(v.size()), v.data());
@@ -274,6 +280,24 @@ Java_com_frequncer_app_NativeAudio_seqSetBpm(JNIEnv*, jobject, jfloat bpm) {
     engine->sequencer().setBpm(bpm);
 }
 
+// Groove feel for the drum machine: on/off, per-step timing (ms) and per row/step loudness.
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_seqSetFeel(JNIEnv* env, jobject, jboolean on, jfloatArray offsetsMs,
+                                             jfloatArray velocities) {
+    if (!engine) engine = std::make_unique<AudioEngine>();
+    StepSequencer& seq = engine->sequencer();
+    const std::vector<float> off = readFloats(env, offsetsMs);
+    const std::vector<float> vel = readFloats(env, velocities);
+    for (int s = 0; s < StepSequencer::kSteps; ++s)
+        seq.setStepOffset(s, static_cast<size_t>(s) < off.size() ? off[static_cast<size_t>(s)] : 0.0f);
+    for (int r = 0; r < StepSequencer::kRows; ++r)
+        for (int s = 0; s < StepSequencer::kSteps; ++s) {
+            const size_t i = static_cast<size_t>(r * StepSequencer::kSteps + s);
+            seq.setVelocity(r, s, i < vel.size() && vel[i] > 0 ? vel[i] : 1.0f);
+        }
+    seq.setFeelOn(on == JNI_TRUE);
+}
+
 JNIEXPORT void JNICALL
 Java_com_frequncer_app_NativeAudio_seqPlay(JNIEnv*, jobject) {
     if (engine) engine->sequencer().play();
@@ -342,11 +366,6 @@ Java_com_frequncer_app_NativeAudio_renderDrumLoop(JNIEnv* env, jobject, jobjectA
 // ---- Tempo, key, groove, song parts ----
 
 namespace {
-std::vector<float> readFloats(JNIEnv* env, jfloatArray data) {
-    std::vector<float> v(static_cast<size_t>(env->GetArrayLength(data)));
-    if (!v.empty()) env->GetFloatArrayRegion(data, 0, static_cast<jsize>(v.size()), v.data());
-    return v;
-}
 // Tempo as a float array for Kotlin: [bpm, confidence, firstDownbeat, beat times in s...].
 std::vector<float> packTempo(const TempoInfo& t) {
     std::vector<float> out{t.bpm, t.confidence, static_cast<float>(t.firstDownbeat)};
@@ -394,7 +413,7 @@ Java_com_frequncer_app_NativeAudio_grooveProgress(JNIEnv*, jobject) {
 }
 
 // The drum groove of a drum track: [groove MIDI (real timing), quantized MIDI,
-// template float[48], pattern int[6], hits per drum int[6]].
+// template float[48], pattern int[6], hits per drum int[6], velocities float[6 * 16]].
 JNIEXPORT jobjectArray JNICALL
 Java_com_frequncer_app_NativeAudio_detectGroove(JNIEnv* env, jobject, jfloatArray data, jint sampleRate,
                                                jfloat sensitivity, jfloatArray tempoData) {
@@ -403,7 +422,8 @@ Java_com_frequncer_app_NativeAudio_detectGroove(JNIEnv* env, jobject, jfloatArra
     grooveProgress.store(0.0f);
     const std::vector<GrooveHit> hits = detectGrooveHits(x.data(), x.size(), sampleRate, sensitivity,
                                                          [](float p) { grooveProgress.store(0.9f * p); });
-    jobjectArray result = env->NewObjectArray(5, env->FindClass("java/lang/Object"), nullptr);
+    jobjectArray result = env->NewObjectArray(6, env->FindClass("java/lang/Object"), nullptr);
+    env->SetObjectArrayElement(result, 5, toJava(env, grooveVelocities(hits, tempo)));
     env->SetObjectArrayElement(result, 0, toJavaBytes(env, grooveMidi(hits, tempo, false)));
     env->SetObjectArrayElement(result, 1, toJavaBytes(env, grooveMidi(hits, tempo, true)));
     env->SetObjectArrayElement(result, 2, toJava(env, grooveTemplate(hits, tempo)));

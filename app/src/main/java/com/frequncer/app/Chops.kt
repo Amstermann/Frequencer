@@ -40,6 +40,8 @@ data class Chop(
     val type: SoundType,
     val pitchHz: Float,
     val userCategory: DrumType? = null,
+    // Where it is saved in my sounds (null = not saved).
+    val file: java.io.File? = null,
 ) {
     val note: String? get() = noteName(pitchHz)
     val category: DrumType get() = userCategory ?: type.category

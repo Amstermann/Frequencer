@@ -53,6 +53,10 @@ std::vector<float> grooveTemplate(const std::vector<GrooveHit>& hits, const Temp
 // groove can be played in the drum machine.
 std::vector<uint32_t> groovePattern(const std::vector<GrooveHit>& hits, const TempoInfo& tempo);
 
+// Average loudness (0..1) of each drum row on each of the 16 steps: 6 x 16 floats, row by
+// row (0 where the row never plays that step).
+std::vector<float> grooveVelocities(const std::vector<GrooveHit>& hits, const TempoInfo& tempo);
+
 enum class PartLabel : int { Intro = 0, Verse = 1, Chorus = 2, Bridge = 3, Outro = 4, Part = 5 };
 
 struct SongPart {
