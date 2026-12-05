@@ -377,6 +377,46 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    /** Step 2: one clean sound per drum from the hits the user put in each category. */
+    private fun makeKitFromCategories(scope: kotlinx.coroutines.CoroutineScope, drums: Sound) {
+        val marks = IntArray(hitMarks.size * 3)
+        hitMarks.forEachIndexed { i, h ->
+            marks[3 * i] = h.start
+            marks[3 * i + 1] = h.end
+            // Kick, snare, hat, crash, tom are 0..4 in both; Other is not built.
+            marks[3 * i + 2] = if (h.drum < DrumType.OTHER.ordinal) h.drum else -1
+        }
+        buildingKit = true
+        kitProgress = 0f
+        kitStartedAt = System.currentTimeMillis()
+        kitComparing = true
+        status = "Making the drum kit from your categories..."
+        scope.launch {
+            try {
+                val kit = withContext(Dispatchers.Default) { NativeAudio.buildDrumKitFrom(drums.samples, drums.sampleRate, marks) }
+                drumMachine.edit("Drum kit from song") {
+                    for (i in DRUM_NAMES.indices) {
+                        val sound = kit[i] as FloatArray
+                        drumMachine.setSound(
+                            i,
+                            if (sound.isEmpty()) null else KitSound("${DRUM_NAMES[i]} (song)", sound, drums.sampleRate),
+                        )
+                    }
+                }
+                val counts = (kit[DRUM_NAMES.size] as FloatArray).map { it.toInt() }
+                drumHits = counts.take(DRUM_NAMES.size)
+                drumFound = counts.drop(DRUM_NAMES.size)
+                status = if (drumHits.all { it == 0 }) "No hits in Kick, Snare, Hat, Crash or Tom" else
+                    "Drum kit ready, made from your categories. It is in the drum machine too."
+            } catch (e: Throwable) {
+                status = "Drum kit failed: ${e.message}"
+            } finally {
+                kitComparing = false
+                buildingKit = false
+            }
+        }
+    }
+
     private fun setHitCategory(index: Int, type: DrumType) {
         val before = hitMarks
         val h = before.getOrNull(index) ?: return
@@ -671,13 +711,16 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Drum kit: always from the Drums stem. Makes the stems first if needed (AI stems
-                // when the model is on the phone, else quick stems), then cuts every hit, compares
-                // them all and rebuilds one clean kick, snare, hi-hat, crash and tom.
+                // Drum kit in 2 steps. 1: from the Drums stem (made first if needed: AI stems when
+                // the model is on the phone, else quick stems), cut every hit and sort it into a
+                // category. The user checks and changes the categories. 2: build one clean kick,
+                // snare, hat, crash and tom from the hits in each category.
                 Text("Drum kit", style = MaterialTheme.typography.titleSmall)
                 Button(
                     onClick = {
                         buildingKit = true
+                        hitMarks = emptyList()  // step 1 again: sort afresh
+                        drumHits = emptyList()
                         scope.launch {
                             try {
                                 if (stems.none { it.first == "Drums" }) {
@@ -715,24 +758,15 @@ class MainActivity : ComponentActivity() {
                                 } finally {
                                     kitComparing = false
                                 }
-                                // The rebuilt drums become the drum machine's kit (pads 0..4).
-                                drumMachine.edit("Drum kit from song") {
-                                    for (i in DRUM_NAMES.indices) {
-                                        val sound = kit[i] as FloatArray
-                                        drumMachine.setSound(
-                                            i,
-                                            if (sound.isEmpty()) null else KitSound("${DRUM_NAMES[i]} (song)", sound, drums.sampleRate),
-                                        )
-                                    }
-                                }
-                                val counts = (kit[DRUM_NAMES.size] as FloatArray).map { it.toInt() }
+                                // Only the sorted hits: the kit is made in step 2, from the user's categories.
                                 hitMarks = parseHitMarks(kit[DRUM_NAMES.size + 1] as IntArray)
                                 undo.clear(HITS_SCOPE)
                                 hitSource = drums
-                                drumHits = counts.take(DRUM_NAMES.size)
-                                drumFound = counts.drop(DRUM_NAMES.size)
-                                status = if (drumHits.all { it == 0 }) "No drum hits found in the drums stem" else
-                                    "Drum kit ready, made from the drums stem only"
+                                drumHits = emptyList()
+                                drumFound = emptyList()
+                                status = if (hitMarks.isEmpty()) "No drum hits found in the drums stem" else
+                                    "Found ${hitMarks.size} hits. Check their categories below (hold a square to change it), " +
+                                        "then tap 2. Make drum kit"
                             } catch (e: Throwable) {
                                 status = "Drum kit failed: ${e.message}"
                             } finally {
@@ -741,7 +775,7 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                     enabled = !recording && !buildingKit && !separating,
-                ) { Text(if (buildingKit) "Building drum kit..." else "Make drum kit (from Drums stem)") }
+                ) { Text(if (buildingKit && hitMarks.isEmpty()) "Finding drum hits..." else "1. Find and sort drum hits (Drums stem)") }
                 if (kitComparing) {
                     LaunchedEffect(Unit) {
                         while (true) {
@@ -749,16 +783,25 @@ class MainActivity : ComponentActivity() {
                             delay(150)
                         }
                     }
-                    JobProgress("Comparing drum hits", kitProgress, kitStartedAt)
+                    JobProgress(if (hitMarks.isEmpty()) "Finding and sorting drum hits" else "Making the drum kit", kitProgress, kitStartedAt)
+                }
+                val source = hitSource
+                if (hitMarks.isNotEmpty() && source != null) {
+                    HitGrid(hitMarks, source, library, onCategory = { i, t -> setHitCategory(i, t) }) { status = it }
+                    Button(
+                        onClick = { makeKitFromCategories(scope, source) },
+                        enabled = !buildingKit && !separating,
+                    ) { Text(if (buildingKit) "Making drum kit..." else "2. Make drum kit from my categories") }
+                    Text(
+                        "Each drum is made only from the hits in its category. Other is not used for the kit.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.Gray,
+                    )
                 }
                 if (drumHits.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         DRUM_NAMES.forEachIndexed { i, name -> DrumPad(name, drumHits[i], drumFound.getOrElse(i) { 0 }, i) }
                     }
-                }
-                val source = hitSource
-                if (hitMarks.isNotEmpty() && source != null) {
-                    HitGrid(hitMarks, source, library, onCategory = { i, t -> setHitCategory(i, t) }) { status = it }
                 }
 
                 // Analyse: chop between the locators and sort each chop by sound type.
@@ -798,7 +841,7 @@ class MainActivity : ComponentActivity() {
 
                 chops.getOrNull(selectedChop)?.let { chop ->
                     val n = selectedChop
-                    Text("Selected sound: put it in", style = MaterialTheme.typography.bodySmall)
+                    Text("${chop.category.label}: put it in", style = MaterialTheme.typography.bodySmall)
                     CategoryButtons(chop.category) { t ->
                         if (t != chop.category) {
                             val new = chops.toMutableList().also { it[n] = chop.copy(userCategory = t) }
@@ -822,8 +865,9 @@ class MainActivity : ComponentActivity() {
                         Text("${cat.label} (${ofCat.size})", color = Color(cat.color), style = MaterialTheme.typography.titleSmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             ofCat.forEachIndexed { i, (index, chop) ->
-                                // Name the analysis type when it isn't the category (e.g. Bass in Other).
-                                val type = if (chop.type.category == cat) null else chop.type.label
+                                // Named after its category; in Other, the analysis type says what it
+                                // is (e.g. Bass), unless the user put it there.
+                                val type = if (cat == DrumType.OTHER && chop.userCategory == null && chop.type.category == cat) chop.type.label else null
                                 FilterChip(
                                     selected = index == selectedChop,
                                     onClick = {
@@ -833,7 +877,7 @@ class MainActivity : ComponentActivity() {
                                         NativeAudio.playSample()
                                         samplePlaying = true
                                     },
-                                    label = { Text(listOfNotNull("${i + 1}", type, chop.note).joinToString(" "), color = Color(cat.color)) },
+                                    label = { Text(listOfNotNull("${cat.label} ${i + 1}", type, chop.note).joinToString(" "), color = Color(cat.color)) },
                                 )
                             }
                         }
@@ -1199,7 +1243,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         /** Same order as the pads and Drum in DrumKit.h. */
-        val DRUM_NAMES = listOf("Kick", "Snare", "Hi-hat", "Crash", "Tom")
+        val DRUM_NAMES = listOf("Kick", "Snare", "Hat", "Crash", "Tom")
 
         /** Put your own sounds in app/src/main/assets/samples to ship them with the app. */
         const val BUILT_IN_DIR = "samples"

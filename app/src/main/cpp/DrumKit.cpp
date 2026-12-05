@@ -396,7 +396,7 @@ void cleanUpDrum(std::vector<float>& x, int sampleRate, Drum drum) {
 }
 
 DrumKit buildDrumKit(const float* samples, size_t numSamples, int sampleRate, float sensitivity,
-                     const std::function<void(float)>& progress) {
+                     const std::function<void(float)>& progress, const std::vector<DrumHit>* userHits) {
     DrumKit kit;
     auto report = [&](float p) {
         if (progress) progress(p);
@@ -404,16 +404,31 @@ DrumKit buildDrumKit(const float* samples, size_t numSamples, int sampleRate, fl
     if (!samples || numSamples == 0 || sampleRate <= 0) return kit;
     report(0.0f);
     // Find every hit, also fast fills (16ths): the grouping below sorts out false ones.
-    const float findAll = 0.8f + 0.2f * std::clamp(sensitivity, 0.0f, 1.0f);
-    const std::vector<Chop> chops =
-        analyzeSound(samples, numSamples, sampleRate, findAll, 0, numSamples, /*drumsOnly=*/true,
-                     [&](float p) { report(0.35f * p); });  // finding hits: 0-35%
+    std::vector<Chop> chops;
+    std::vector<int> userLabel;  // with userHits: the user's drum for each chop
+    if (userHits) {
+        for (const DrumHit& h : *userHits) {
+            if (h.drum < 0 || h.drum >= kDrumCount) continue;
+            Chop c;
+            c.start = std::min(h.start, numSamples);
+            c.end = std::clamp(h.end, c.start, numSamples);
+            chops.push_back(c);
+            userLabel.push_back(h.drum);
+        }
+        report(0.35f);
+    } else {
+        const float findAll = 0.8f + 0.2f * std::clamp(sensitivity, 0.0f, 1.0f);
+        chops = analyzeSound(samples, numSamples, sampleRate, findAll, 0, numSamples, /*drumsOnly=*/true,
+                             [&](float p) { report(0.35f * p); });  // finding hits: 0-35%
+    }
     const Floor floor = bleedFloor(samples, numSamples, sampleRate);
 
-    // 1. Fingerprint every hit; the first guess of what it is comes from the analyser.
+    // 1. Fingerprint every hit; the first guess of what it is comes from the analyser
+    // (or it is what the user chose).
     std::vector<Hit> hits;
     for (const Chop& c : chops) {
-        const int d = drumIndex(c.type);
+        const size_t ci = static_cast<size_t>(&c - chops.data());
+        const int d = userHits ? userLabel[ci] : drumIndex(c.type);
         if (d < 0 || c.end - c.start < static_cast<size_t>(0.02 * sampleRate)) continue;
         hits.push_back(fingerprint(samples, c, sampleRate, floor));
         hits.back().label = d;
@@ -427,124 +442,127 @@ DrumKit buildDrumKit(const float* samples, size_t numSamples, int sampleRate, fl
         if (i % 32 == 0) report(0.5f + 0.15f * static_cast<float>(i) / static_cast<float>(n));  // comparing: 50-65%
     }
 
-    // 2. Compare all hits with each other and group the ones that sound alike, without
-    // trusting the first guess: loudest hits first, each joins the group whose typical hit
-    // it matches best (if it matches well enough), else starts a new group. Then refine.
-    std::vector<size_t> order(n);
-    std::iota(order.begin(), order.end(), 0);
-    std::sort(order.begin(), order.end(), [&](size_t x, size_t y) { return hits[x].peak > hits[y].peak; });
-    std::vector<size_t> centres;
-    std::vector<int> group(n, -1);
-    for (size_t i : order) {
-        int best = -1;
-        float bestSim = kGroup;
-        for (size_t g = 0; g < centres.size(); ++g)
-            if (sim[i * n + centres[g]] >= bestSim) {
-                bestSim = sim[i * n + centres[g]];
-                best = static_cast<int>(g);
-            }
-        if (best < 0) {
-            best = static_cast<int>(centres.size());
-            centres.push_back(i);
-        }
-        group[i] = best;
-    }
-    const int groups = static_cast<int>(centres.size());
-    for (int iter = 0; iter < 6; ++iter) {
-        // Typical hit of each group: the one most like the rest of its group.
-        for (int g = 0; g < groups; ++g) {
-            double bestScore = -1e30;
-            for (size_t i = 0; i < n; ++i) {
-                if (group[i] != g) continue;
-                double s = 0;
-                for (size_t j = 0; j < n; ++j)
-                    if (group[j] == g) s += sim[i * n + j];
-                if (s > bestScore) {
-                    bestScore = s;
-                    centres[g] = i;
-                }
-            }
-        }
-        bool changed = false;
-        for (size_t i = 0; i < n; ++i) {
-            int best = group[i];
-            float bestSim = sim[i * n + centres[group[i]]];
-            for (int g = 0; g < groups; ++g)
-                if (sim[i * n + centres[g]] > bestSim + 0.02f) {
+    // The user's categories are used as they are; else group the hits by sound.
+    if (!userHits) {
+        // 2. Compare all hits with each other and group the ones that sound alike, without
+        // trusting the first guess: loudest hits first, each joins the group whose typical hit
+        // it matches best (if it matches well enough), else starts a new group. Then refine.
+        std::vector<size_t> order(n);
+        std::iota(order.begin(), order.end(), 0);
+        std::sort(order.begin(), order.end(), [&](size_t x, size_t y) { return hits[x].peak > hits[y].peak; });
+        std::vector<size_t> centres;
+        std::vector<int> group(n, -1);
+        for (size_t i : order) {
+            int best = -1;
+            float bestSim = kGroup;
+            for (size_t g = 0; g < centres.size(); ++g)
+                if (sim[i * n + centres[g]] >= bestSim) {
                     bestSim = sim[i * n + centres[g]];
-                    best = g;
+                    best = static_cast<int>(g);
                 }
-            if (best != group[i]) {
-                group[i] = best;
-                changed = true;
+            if (best < 0) {
+                best = static_cast<int>(centres.size());
+                centres.push_back(i);
             }
+            group[i] = best;
         }
-        // Groups whose typical hits sound alike are one sound: merge them.
-        for (int g = 0; g < groups; ++g)
-            for (int o = g + 1; o < groups; ++o) {
-                bool gUsed = false, oUsed = false;
+        const int groups = static_cast<int>(centres.size());
+        for (int iter = 0; iter < 6; ++iter) {
+            // Typical hit of each group: the one most like the rest of its group.
+            for (int g = 0; g < groups; ++g) {
+                double bestScore = -1e30;
                 for (size_t i = 0; i < n; ++i) {
-                    gUsed |= group[i] == g;
-                    oUsed |= group[i] == o;
+                    if (group[i] != g) continue;
+                    double s = 0;
+                    for (size_t j = 0; j < n; ++j)
+                        if (group[j] == g) s += sim[i * n + j];
+                    if (s > bestScore) {
+                        bestScore = s;
+                        centres[g] = i;
+                    }
                 }
-                if (!gUsed || !oUsed || sim[centres[g] * n + centres[o]] < kGroup) continue;
-                for (size_t i = 0; i < n; ++i)
-                    if (group[i] == o) group[i] = g;
-                changed = true;
             }
-        if (!changed) break;
-    }
+            bool changed = false;
+            for (size_t i = 0; i < n; ++i) {
+                int best = group[i];
+                float bestSim = sim[i * n + centres[group[i]]];
+                for (int g = 0; g < groups; ++g)
+                    if (sim[i * n + centres[g]] > bestSim + 0.02f) {
+                        bestSim = sim[i * n + centres[g]];
+                        best = g;
+                    }
+                if (best != group[i]) {
+                    group[i] = best;
+                    changed = true;
+                }
+            }
+            // Groups whose typical hits sound alike are one sound: merge them.
+            for (int g = 0; g < groups; ++g)
+                for (int o = g + 1; o < groups; ++o) {
+                    bool gUsed = false, oUsed = false;
+                    for (size_t i = 0; i < n; ++i) {
+                        gUsed |= group[i] == g;
+                        oUsed |= group[i] == o;
+                    }
+                    if (!gUsed || !oUsed || sim[centres[g] * n + centres[o]] < kGroup) continue;
+                    for (size_t i = 0; i < n; ++i)
+                        if (group[i] == o) group[i] = g;
+                    changed = true;
+                }
+            if (!changed) break;
+        }
 
-    // 3. Name the groups: each drum takes the group that sounds most like that drum
-    // (a kick group with hats in it scores lower than a clean kick group).
-    std::vector<int> size(groups, 0);
-    for (size_t i = 0; i < n; ++i) ++size[group[i]];
-    struct Pick { double score; int drum; int group; };
-    std::vector<Pick> picks;
-    for (int g = 0; g < groups; ++g) {
-        if (size[g] == 0) continue;
-        const Hit& h = hits[centres[g]];
-        const Chop& c = *h.chop;
-        double total = 0, low = 0, body = 0, mid = 0, high = 0;
-        for (int b = 0; b < kBands; ++b) {
-            const float hz = std::sqrt(bandEdge(b, sampleRate) * bandEdge(b + 1, sampleRate));
-            const double e = h.bandEnergy[b];
-            total += e;
-            if (hz < 150) low += e;
-            else if (hz < 400) body += e;
-            else if (hz < 5000) mid += e;
-            else high += e;
+        // 3. Name the groups: each drum takes the group that sounds most like that drum
+        // (a kick group with hats in it scores lower than a clean kick group).
+        std::vector<int> size(groups, 0);
+        for (size_t i = 0; i < n; ++i) ++size[group[i]];
+        struct Pick { double score; int drum; int group; };
+        std::vector<Pick> picks;
+        for (int g = 0; g < groups; ++g) {
+            if (size[g] == 0) continue;
+            const Hit& h = hits[centres[g]];
+            const Chop& c = *h.chop;
+            double total = 0, low = 0, body = 0, mid = 0, high = 0;
+            for (int b = 0; b < kBands; ++b) {
+                const float hz = std::sqrt(bandEdge(b, sampleRate) * bandEdge(b + 1, sampleRate));
+                const double e = h.bandEnergy[b];
+                total += e;
+                if (hz < 150) low += e;
+                else if (hz < 400) body += e;
+                else if (hz < 5000) mid += e;
+                else high += e;
+            }
+            if (total <= 0) continue;
+            low /= total; body /= total; mid /= total; high /= total;
+            const bool tonal = c.clarity > 0.7f && c.pitchHz >= 75 && c.pitchHz <= 400;
+            // A cymbal keeps ringing in the highs after 90 ms (only measurable if the hit is long).
+            const bool longRing = c.seconds >= 0.15f && h.highTail > 0.5 * h.highAttack;
+            double score[kDrumCount];
+            score[static_cast<int>(Drum::Kick)] = 2 * low - 3 * high - (tonal ? 0.5 : 0);
+            score[static_cast<int>(Drum::Snare)] = mid + body + 0.5 * high - 1.5 * low - (tonal ? 0.3 : 0);
+            score[static_cast<int>(Drum::HiHat)] = 2 * high - 3 * (low + body) - (longRing ? 1 : 0);
+            score[static_cast<int>(Drum::Crash)] = (longRing ? 1.5 : -1) + high - (low + body);
+            score[static_cast<int>(Drum::Tom)] = (tonal ? 1 : -1) + low + body - 3 * high;
+            const double sizeBonus = 0.1 * std::log2(static_cast<double>(size[g]));
+            for (int d = 0; d < kDrumCount; ++d) {
+                if (size[g] < 2 && d != static_cast<int>(Drum::Crash)) continue;  // one-offs aren't the kit
+                picks.push_back({score[d] + sizeBonus, d, g});
+            }
         }
-        if (total <= 0) continue;
-        low /= total; body /= total; mid /= total; high /= total;
-        const bool tonal = c.clarity > 0.7f && c.pitchHz >= 75 && c.pitchHz <= 400;
-        // A cymbal keeps ringing in the highs after 90 ms (only measurable if the hit is long).
-        const bool longRing = c.seconds >= 0.15f && h.highTail > 0.5 * h.highAttack;
-        double score[kDrumCount];
-        score[static_cast<int>(Drum::Kick)] = 2 * low - 3 * high - (tonal ? 0.5 : 0);
-        score[static_cast<int>(Drum::Snare)] = mid + body + 0.5 * high - 1.5 * low - (tonal ? 0.3 : 0);
-        score[static_cast<int>(Drum::HiHat)] = 2 * high - 3 * (low + body) - (longRing ? 1 : 0);
-        score[static_cast<int>(Drum::Crash)] = (longRing ? 1.5 : -1) + high - (low + body);
-        score[static_cast<int>(Drum::Tom)] = (tonal ? 1 : -1) + low + body - 3 * high;
-        const double sizeBonus = 0.1 * std::log2(static_cast<double>(size[g]));
-        for (int d = 0; d < kDrumCount; ++d) {
-            if (size[g] < 2 && d != static_cast<int>(Drum::Crash)) continue;  // one-offs aren't the kit
-            picks.push_back({score[d] + sizeBonus, d, g});
+        std::sort(picks.begin(), picks.end(), [](const Pick& x, const Pick& y) { return x.score > y.score; });
+        std::array<int, kDrumCount> drumGroup;
+        drumGroup.fill(-1);
+        std::vector<bool> taken(groups, false);
+        for (const Pick& p : picks) {
+            if (drumGroup[p.drum] >= 0 || taken[p.group] || p.score < 0.2) continue;
+            drumGroup[p.drum] = p.group;
+            taken[p.group] = true;
         }
-    }
-    std::sort(picks.begin(), picks.end(), [](const Pick& x, const Pick& y) { return x.score > y.score; });
-    std::array<int, kDrumCount> drumGroup;
-    drumGroup.fill(-1);
-    std::vector<bool> taken(groups, false);
-    for (const Pick& p : picks) {
-        if (drumGroup[p.drum] >= 0 || taken[p.group] || p.score < 0.2) continue;
-        drumGroup[p.drum] = p.group;
-        taken[p.group] = true;
-    }
-    for (size_t i = 0; i < n; ++i) {
-        hits[i].label = -1;
-        for (int d = 0; d < kDrumCount; ++d)
-            if (drumGroup[d] == group[i]) hits[i].label = d;
+        for (size_t i = 0; i < n; ++i) {
+            hits[i].label = -1;
+            for (int d = 0; d < kDrumCount; ++d)
+                if (drumGroup[d] == group[i]) hits[i].label = d;
+        }
     }
 
     const int maxLag = static_cast<int>(0.005 * sampleRate);

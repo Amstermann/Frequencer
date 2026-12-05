@@ -204,6 +204,23 @@ int main() {
     std::printf("snare below 100 Hz: %.3f\n", share(kit.sounds[1], 100, false));
     assert(share(kit.sounds[1], 100, false) < 0.05);  // no kick in the snare
 
+    // The user's own categories: kick hits moved to Tom, the rest left out. The kit's tom is
+    // then built from those kick hits only (sounds like the kick), and nothing else is built.
+    {
+        std::vector<DrumHit> mine;
+        for (DrumHit hh : kit.allHits) {
+            hh.drum = hh.drum == 0 ? 4 : -1;
+            mine.push_back(hh);
+        }
+        const DrumKit user = buildDrumKit(track.data(), track.size(), SR, 0.5f, nullptr, &mine);
+        for (int d = 0; d < 4; ++d) assert(user.sounds[d].empty());
+        assert(!user.sounds[4].empty());
+        const double m = match(user.sounds[4], kickT, Drum::Tom);
+        std::printf("user categories: kick hits put in Tom -> tom matches the kick %.3f (%d of %d hits)\n", m,
+                    user.hits[4], user.found[4]);
+        assert(m > 0.9 && user.found[4] == kit.found[0]);
+    }
+
     // Empty input.
     const DrumKit none = buildDrumKit(nullptr, 0, SR, 0.5f);
     for (const auto& s : none.sounds) assert(s.empty());

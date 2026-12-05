@@ -32,8 +32,12 @@ struct DrumKit {
 };
 
 // progress (optional) gets 0..1 as the work advances.
+// userHits (optional): the hits with the drum the user put each one in (-1 or >= kDrumCount =
+// not in the kit). Then no hits are searched or grouped: each drum is built only from the
+// hits the user gave it (steps 3 and 4 above).
 DrumKit buildDrumKit(const float* samples, size_t numSamples, int sampleRate, float sensitivity,
-                     const std::function<void(float)>& progress = nullptr);
+                     const std::function<void(float)>& progress = nullptr,
+                     const std::vector<DrumHit>* userHits = nullptr);
 
 // Exposed for tests: cleanup applied to every rebuilt drum.
 void cleanUpDrum(std::vector<float>& x, int sampleRate, Drum drum);

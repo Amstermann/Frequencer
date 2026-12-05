@@ -38,6 +38,12 @@ object NativeAudio {
      */
     external fun buildDrumKit(samples: FloatArray, sampleRate: Int, sensitivity: Float): Array<Any>
 
+    /**
+     * Same result as [buildDrumKit], made only from the user's categories: [marks] has 3 ints
+     * per hit (start, end, drum 0..4; anything else is left out).
+     */
+    external fun buildDrumKitFrom(samples: FloatArray, sampleRate: Int, marks: IntArray): Array<Any>
+
     /** One hit cut from [samples] (sample indices) and cleaned up like a kit drum (drum -1 = unknown). */
     external fun cleanHit(samples: FloatArray, sampleRate: Int, start: Int, end: Int, drum: Int): FloatArray
 

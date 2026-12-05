@@ -179,20 +179,11 @@ Java_com_frequncer_app_NativeAudio_triggerPad(JNIEnv*, jobject, jint pad) {
     if (engine) engine->triggerPad(pad);
 }
 
-// Returns kick, snare, hi-hat, crash, tom (empty when not found), then the hit counts:
-// 5 "used" (combined into the sound), then 5 "found" (sounded like that drum).
-JNIEXPORT jobjectArray JNICALL
-Java_com_frequncer_app_NativeAudio_buildDrumKit(JNIEnv* env, jobject, jfloatArray data, jint sampleRate,
-                                               jfloat sensitivity) {
-    const jsize n = env->GetArrayLength(data);
-    jfloat* ptr = env->GetFloatArrayElements(data, nullptr);
-    DrumKit kit;
-    if (ptr) {
-        drumKitProgress.store(0.0f);
-        kit = buildDrumKit(ptr, static_cast<size_t>(n), sampleRate, sensitivity,
-                           [](float p) { drumKitProgress.store(p); });
-        env->ReleaseFloatArrayElements(data, ptr, JNI_ABORT);
-    }
+namespace {
+// Kit for Kotlin: kick, snare, hi-hat, crash, tom (empty when not found), then the hit
+// counts (5 "used", combined into the sound, then 5 "found"), then 3 ints per hit
+// (start, end, drum).
+jobjectArray packKit(JNIEnv* env, const DrumKit& kit) {
     jobjectArray result = env->NewObjectArray(kDrumCount + 2, env->FindClass("java/lang/Object"), nullptr);
     if (!result) return nullptr;
     std::vector<float> hits(2 * kDrumCount);
@@ -213,6 +204,49 @@ Java_com_frequncer_app_NativeAudio_buildDrumKit(JNIEnv* env, jobject, jfloatArra
     if (markArray) env->SetIntArrayRegion(markArray, 0, static_cast<jsize>(marks.size()), marks.data());
     env->SetObjectArrayElement(result, kDrumCount + 1, markArray);
     return result;
+}
+}  // namespace
+
+// Finds, sorts and combines the hits of a drum track: see packKit for the result.
+JNIEXPORT jobjectArray JNICALL
+Java_com_frequncer_app_NativeAudio_buildDrumKit(JNIEnv* env, jobject, jfloatArray data, jint sampleRate,
+                                               jfloat sensitivity) {
+    const jsize n = env->GetArrayLength(data);
+    jfloat* ptr = env->GetFloatArrayElements(data, nullptr);
+    DrumKit kit;
+    if (ptr) {
+        drumKitProgress.store(0.0f);
+        kit = buildDrumKit(ptr, static_cast<size_t>(n), sampleRate, sensitivity,
+                           [](float p) { drumKitProgress.store(p); });
+        env->ReleaseFloatArrayElements(data, ptr, JNI_ABORT);
+    }
+    return packKit(env, kit);
+}
+
+// The kit from the user's categories: marks = 3 ints per hit (start, end, drum 0..4; other
+// values are left out). Hits are not searched or regrouped. Same result as buildDrumKit.
+JNIEXPORT jobjectArray JNICALL
+Java_com_frequncer_app_NativeAudio_buildDrumKitFrom(JNIEnv* env, jobject, jfloatArray data, jint sampleRate,
+                                                   jintArray marks) {
+    const jsize m = env->GetArrayLength(marks);
+    std::vector<jint> packed(static_cast<size_t>(m));
+    if (m > 0) env->GetIntArrayRegion(marks, 0, m, packed.data());
+    std::vector<DrumHit> user;
+    for (size_t i = 0; i + 2 < packed.size(); i += 3)
+        user.push_back({static_cast<size_t>(std::max(0, packed[i])), static_cast<size_t>(std::max(0, packed[i + 1])),
+                        packed[i + 2]});
+    const jsize n = env->GetArrayLength(data);
+    jfloat* ptr = env->GetFloatArrayElements(data, nullptr);
+    DrumKit kit;
+    if (ptr) {
+        drumKitProgress.store(0.0f);
+        kit = buildDrumKit(ptr, static_cast<size_t>(n), sampleRate, 0.5f,
+                           [](float p) { drumKitProgress.store(p); }, &user);
+        env->ReleaseFloatArrayElements(data, ptr, JNI_ABORT);
+    }
+    // The hit list stays the user's (allHits only holds the kit's drums).
+    kit.allHits = user;
+    return packKit(env, kit);
 }
 
 // One hit cut out of a drum track and cleaned up like a kit drum (drum -1 = unknown).

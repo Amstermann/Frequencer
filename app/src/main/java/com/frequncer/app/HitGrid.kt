@@ -100,6 +100,12 @@ fun HitGrid(
     var selectedSound by remember(source) { mutableStateOf<FloatArray?>(null) }
     var menuFor by remember(source) { mutableIntStateOf(-1) }
 
+    // Each hit's number within its category, in time order.
+    val numberInCategory = remember(hits) {
+        val seen = IntArray(DrumType.entries.size)
+        IntArray(hits.size) { ++seen[hits[it].category.ordinal] }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("All hits in the drums stem (${hits.size})", style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -116,7 +122,7 @@ fun HitGrid(
         val sel = hits.getOrNull(selected)
         val sound = selectedSound
         if (sel != null && sound != null) {
-            Text("Hit ${selected + 1}: put it in (or hold a square)", style = MaterialTheme.typography.bodySmall)
+            Text("${sel.category.label} ${numberInCategory.getOrElse(selected) { 0 }}: put it in (or hold a square)", style = MaterialTheme.typography.bodySmall)
             CategoryButtons(sel.category) { onCategory(selected, it) }
             Button(onClick = {
                 val f: File = library.save(sel.category, sound, source.sampleRate)
@@ -136,7 +142,7 @@ fun HitGrid(
                 }
                 Box(
                     Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(Color(h.category.color).copy(alpha = if (index == selected) 1f else 0.55f))
                         .then(if (index == selected) Modifier.border(2.dp, Color.White, RoundedCornerShape(6.dp)) else Modifier)
@@ -149,7 +155,11 @@ fun HitGrid(
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("${index + 1}", fontSize = 11.sp, color = Color.White)
+                    // Named after its category: "Snare 4" = the 4th hit in Snare.
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(h.category.label, fontSize = 10.sp, color = Color.White, maxLines = 1)
+                        Text("${numberInCategory[index]}", fontSize = 11.sp, color = Color.White)
+                    }
                     // Hold a square: its 6 categories pop up right there.
                     DropdownMenu(expanded = menuFor == index, onDismissRequest = { menuFor = -1 }) {
                         DrumType.SHOWN.forEach { t ->
