@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.frequncer.app"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.frequncer.app"
