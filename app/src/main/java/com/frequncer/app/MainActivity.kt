@@ -1073,7 +1073,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (page == Page.STEMS) {
                         // Chop, then stems, then chop the stems: the chosen stem opens on Chop.
-                        OutlinedButton(onClick = { page = Page.CHOP }) { Text("Chop this stem") }
+                        OutlinedButton(onClick = { this@MainActivity.page = Page.CHOP }) { Text("Chop this stem") }
                     } else {
                         Text("Pick a stem above, then Analyse to chop it.", style = MaterialTheme.typography.bodySmall)
                     }
