@@ -143,7 +143,12 @@ int main() {
                     0.02f * noise();
     }
 
-    const DrumKit kit = buildDrumKit(track.data(), track.size(), SR, 0.5f);
+    std::vector<float> seen;
+    const DrumKit kit = buildDrumKit(track.data(), track.size(), SR, 0.5f, [&](float p) { seen.push_back(p); });
+    // Progress for the loading bar: many steps, never backwards, 0 to 1.
+    assert(seen.size() > 10 && seen.front() == 0.0f && seen.back() == 1.0f);
+    for (size_t i = 1; i < seen.size(); ++i) assert(seen[i] >= seen[i - 1]);
+    std::printf("drum kit progress: %zu updates\n", seen.size());
     for (int d = 0; d < kDrumCount; ++d) {
         double secs = static_cast<double>(kit.sounds[d].size()) / SR;
         std::printf("%-6s used %2d of %2d hits, %.2fs", names[d], kit.hits[d], kit.found[d], secs);

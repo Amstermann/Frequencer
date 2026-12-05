@@ -50,7 +50,7 @@ import java.util.Date
 import java.util.Locale
 
 /** Pad used to preview a sound (hit squares, my sounds) without touching the kit. */
-const val PREVIEW_PAD = 5
+const val PREVIEW_PAD = 6
 
 /** Plays a sound once on the preview pad. */
 fun preview(samples: FloatArray, sampleRate: Int) {
@@ -60,10 +60,11 @@ fun preview(samples: FloatArray, sampleRate: Int) {
 }
 
 /**
- * The drum machine: a kit of five sounds (pads 0..4) and a 16-step pattern the engine plays.
- * State lives here (not in a composable) so it survives switching screens.
+ * The drum machine: a kit of six sounds (pads 0..5) and a 16-step pattern the engine plays.
+ * State lives here (not in a composable) so it survives switching screens. Changes made with
+ * [edit] can be undone.
  */
-class DrumMachine(private val library: SoundLibrary) {
+class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack) {
     val types = DrumType.entries
     var kit by mutableStateOf<List<KitSound?>>(List(types.size) { null })
         private set
@@ -79,9 +80,36 @@ class DrumMachine(private val library: SoundLibrary) {
 
     init {
         // A basic beat so Play makes sense straight away: kick 1 and 3, snare 2 and 4, 8th hats.
-        setPattern(listOf(0x0101, 0x1010, 0x5555, 0, 0))
+        setPattern(listOf(0x0101, 0x1010, 0x5555))
         NativeAudio.seqSetBpm(bpm)
         refreshKits()
+    }
+
+    private class State(val kit: List<KitSound?>, val rows: List<Int>, val bpm: Float)
+
+    private fun state() = State(kit, rows, bpm)
+
+    private fun restore(s: State) {
+        s.kit.forEachIndexed { i, k -> if (k !== kit[i]) setSound(i, k) }
+        if (s.rows != rows) setPattern(s.rows)
+        if (s.bpm != bpm) changeBpm(s.bpm)
+    }
+
+    /** Runs [block] as one undoable change called [label]. */
+    fun <T> edit(label: String, block: () -> T): T {
+        val before = state()
+        val result = block()
+        val after = state()
+        if (after.kit != before.kit || after.rows != before.rows || after.bpm != before.bpm) {
+            undo.add(label, "drums", { restore(before) }, { restore(after) })
+        }
+        return result
+    }
+
+    /** Records a tempo change made by dragging the slider (it changes live while dragging). */
+    fun recordBpmChange(from: Float) {
+        val to = bpm
+        if (from != to) undo.add("Tempo ${to.toInt()} BPM", "drums", { changeBpm(from) }, { changeBpm(to) })
     }
 
     fun refreshKits() {
@@ -234,7 +262,7 @@ fun DrumMachineScreen(dm: DrumMachine, onStatus: (String) -> Unit) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 work("Picking a random kit") {
-                    val empty = dm.randomKit()
+                    val empty = dm.edit("Random kit") { dm.randomKit() }
                     if (empty.size == dm.types.size) "My sounds is empty: add hits first (Sound screen)"
                     else if (empty.isEmpty()) "Random kit loaded"
                     else "Random kit loaded (no saved ${empty.joinToString { it.label }} yet)"
@@ -251,7 +279,7 @@ fun DrumMachineScreen(dm: DrumMachine, onStatus: (String) -> Unit) {
                     AssistChip(
                         onClick = {
                             work("Loading ${k.name}") {
-                                val missing = dm.loadKit(k)
+                                val missing = dm.edit("Load ${k.name}") { dm.loadKit(k) }
                                 if (missing == 0) "${k.name} loaded" else "${k.name} loaded ($missing sounds were deleted)"
                             }
                         },
@@ -278,7 +306,7 @@ fun DrumMachineScreen(dm: DrumMachine, onStatus: (String) -> Unit) {
                                 .clip(RoundedCornerShape(3.dp))
                                 .background(if (on) Color(type.color) else base)
                                 .then(if (s == step) Modifier.border(2.dp, Color.White, RoundedCornerShape(3.dp)) else Modifier)
-                                .clickable { dm.toggle(row, s) },
+                                .clickable { dm.edit("${type.label} step ${s + 1}") { dm.toggle(row, s) } },
                         )
                     }
                 }
@@ -286,10 +314,22 @@ fun DrumMachineScreen(dm: DrumMachine, onStatus: (String) -> Unit) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(onClick = { dm.togglePlay() }) { Text(if (dm.playing) "Stop" else "Play") }
-            OutlinedButton(onClick = { dm.clearPattern() }) { Text("Clear") }
+            OutlinedButton(onClick = { dm.edit("Clear pattern") { dm.clearPattern() } }) { Text("Clear") }
             Text("${dm.bpm.toInt()} BPM")
         }
-        Slider(value = dm.bpm, onValueChange = { dm.changeBpm(it.toInt().toFloat()) }, valueRange = 60f..200f)
+        var bpmBefore by remember { mutableStateOf<Float?>(null) }
+        Slider(
+            value = dm.bpm,
+            onValueChange = {
+                if (bpmBefore == null) bpmBefore = dm.bpm
+                dm.changeBpm(it.toInt().toFloat())
+            },
+            onValueChangeFinished = {
+                bpmBefore?.let { dm.recordBpmChange(it) }
+                bpmBefore = null
+            },
+            valueRange = 60f..200f,
+        )
 
         Text("Export loop", style = MaterialTheme.typography.titleSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

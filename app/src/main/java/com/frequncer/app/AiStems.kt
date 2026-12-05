@@ -38,6 +38,23 @@ object AiStems {
         stopRequested = true
     }
 
+    // For the live percentage: chunks done of the total, and how long one chunk takes.
+    @Volatile private var chunksTotal = 0
+    @Volatile private var chunksDone = 0
+    @Volatile private var chunkStartedAt = 0L
+    @Volatile private var msPerChunk = 20_000.0  // first guess; measured after each chunk
+
+    /**
+     * Progress of the running separation (0..1), moving smoothly between chunks: it estimates
+     * how far the current chunk is from how long the previous ones took.
+     */
+    fun liveProgress(): Float {
+        val total = chunksTotal
+        if (total <= 0) return 0f
+        val inChunk = ((System.currentTimeMillis() - chunkStartedAt) / msPerChunk).toFloat().coerceIn(0f, 0.95f)
+        return ((chunksDone + inChunk) / total).coerceIn(0f, 1f)
+    }
+
     fun modelFile(context: Context) = File(context.filesDir, MODEL_FILE)
 
     fun isModelReady(context: Context) = modelFile(context).let { it.exists() && it.length() > MIN_MODEL_BYTES }
@@ -98,14 +115,22 @@ object AiStems {
         val out = Array(4) { FloatArray(n) }
         val input = FloatArray(2 * SEGMENT)
 
+        chunksTotal = chunks
+        chunksDone = 0
+        chunkStartedAt = System.currentTimeMillis()
         val env = OrtEnvironment.getEnvironment()
+        // Lean settings to keep native memory down on phones: basic graph optimisation only,
+        // no memory arena or pre-planned memory patterns, 2 threads.
         val options = OrtSession.SessionOptions().apply {
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-            setIntraOpNumThreads(Runtime.getRuntime().availableProcessors().coerceIn(1, 4))
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
+            setMemoryPatternOptimization(false)
+            setCPUArenaAllocator(false)
+            setIntraOpNumThreads(2)
         }
         env.createSession(modelFile(context).absolutePath, options).use { session ->
             for (c in 0 until chunks) {
                 if (stopRequested) throw StoppedException()
+                chunkStartedAt = System.currentTimeMillis()
                 val start = c * stride
                 val len = min(SEGMENT, n - start)
                 if (len <= 0) break
@@ -128,6 +153,10 @@ object AiStems {
                         }
                     }
                 }
+                val took = System.currentTimeMillis() - chunkStartedAt
+                // Measured time per chunk, smoothed.
+                msPerChunk = if (c == 0) took.toDouble() else 0.5 * msPerChunk + 0.5 * took
+                chunksDone = c + 1
                 onProgress((c + 1).toFloat() / chunks)
             }
         }

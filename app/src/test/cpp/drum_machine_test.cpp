@@ -15,6 +15,9 @@ void testSequencer() {
     StepSequencer seq;
     seq.setBpm(120);  // 16th = 0.125 s = 6000 frames at 48 kHz
     seq.setStep(0, 0, true);
+    seq.setStep(5, 3, true);  // the sixth row (other) works too
+    assert(seq.step(5, 3) && seq.rowMask(5) == 8u);
+    seq.setStep(5, 3, false);
     seq.setStep(0, 4, true);
     assert(seq.step(0, 0) && seq.step(0, 4) && !seq.step(0, 1));
     seq.setStep(0, 4, false);
@@ -60,6 +63,7 @@ void testMidi() {
     rows[0] = 0x0101;  // kick on steps 0 and 8
     rows[1] = 0x1010;  // snare on 4 and 12
     rows[2] = 0x5555;  // hats on every 8th
+    rows[5] = 0x8000;  // other (clap) on the last 16th
     const auto m = makeDrumMidi(rows, 16, 2, 100.0f);
     assert(std::memcmp(m.data(), "MThd", 4) == 0 && be(m, 4, 4) == 6);
     assert(be(m, 8, 2) == 0 && be(m, 10, 2) == 1 && be(m, 12, 2) == 96);
@@ -93,7 +97,7 @@ void testMidi() {
     }
     assert(ended && tick == 2 * 16 * 24);  // ends exactly after 2 bars
     assert(tempo == 600000);               // 100 BPM
-    assert(ons[36] == 4 && ons[38] == 4 && ons[42] == 16 && ons[49] == 0);
+    assert(ons[36] == 4 && ons[38] == 4 && ons[42] == 16 && ons[49] == 0 && ons[39] == 2);
     std::puts("midi: 2 bars, notes and tempo right");
 }
 

@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
-const std::array<int, kExportRows> kGmDrumNotes = {36, 38, 42, 49, 45};
+const std::array<int, kExportRows> kGmDrumNotes = {36, 38, 42, 49, 45, 39};
 
 namespace {
 

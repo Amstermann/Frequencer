@@ -16,12 +16,33 @@ enum class SoundType(val label: String, val color: Color) {
     DRONE("Drone", Color(0xFF795548)),
     PERC("Perc", Color(0xFF9E9E9E)),
     CRASH("Crash", Color(0xFFFFF59D)),
-    TOM("Tom", Color(0xFFFF7043)),
+    TOM("Tom", Color(0xFFFF7043));
+
+    /** Which of the 6 user categories this type starts in. */
+    val category: DrumType
+        get() = when (this) {
+            KICK -> DrumType.KICK
+            SNARE -> DrumType.SNARE
+            HIHAT -> DrumType.HIHAT
+            CRASH -> DrumType.CRASH
+            TOM -> DrumType.TOM
+            else -> DrumType.OTHER
+        }
 }
 
-/** One found sound. start/end are fractions (0..1) of the whole loaded sound. */
-data class Chop(val start: Float, val end: Float, val type: SoundType, val pitchHz: Float) {
+/**
+ * One found sound. start/end are fractions (0..1) of the whole loaded sound. [userCategory]
+ * is the category the user put it in (null = the one its type suggests).
+ */
+data class Chop(
+    val start: Float,
+    val end: Float,
+    val type: SoundType,
+    val pitchHz: Float,
+    val userCategory: DrumType? = null,
+) {
     val note: String? get() = noteName(pitchHz)
+    val category: DrumType get() = userCategory ?: type.category
 }
 
 fun parseChops(packed: FloatArray): List<Chop> =

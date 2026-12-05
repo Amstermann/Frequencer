@@ -9,13 +9,22 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** The drum types of the kit, in pad / sequencer row order. [folder] is where saved sounds go. */
+/**
+ * The 6 sound categories, in pad / sequencer row order (0..4 match the C++ drum kit).
+ * [folder] is where saved sounds go; each has its own colour.
+ */
 enum class DrumType(val label: String, val folder: String, val color: Long) {
     KICK("Kick", "Kick", 0xFFE5534B),
     SNARE("Snare", "Snare", 0xFFF0A13C),
-    HIHAT("Hi-hat", "HiHat", 0xFFE6D84A),
+    HIHAT("Hat", "HiHat", 0xFFE6D84A),
     CRASH("Crash", "Crash", 0xFF56C2D6),
     TOM("Tom", "Tom", 0xFFB07CE8),
+    OTHER("Other", "Other", 0xFF5BBF6A);
+
+    companion object {
+        /** The order to show them in. */
+        val SHOWN = listOf(KICK, SNARE, HIHAT, TOM, CRASH, OTHER)
+    }
 }
 
 /** A sound in the kit: samples to play, and the file it came from (null = not saved yet). */

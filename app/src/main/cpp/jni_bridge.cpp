@@ -17,6 +17,7 @@ std::unique_ptr<AudioEngine> engine;
 std::atomic<float> stemProgress{0.0f};
 std::atomic<bool> stemCancel{false};
 std::atomic<float> analyzeProgress{0.0f};
+std::atomic<float> drumKitProgress{0.0f};
 
 jfloatArray toJava(JNIEnv* env, const std::vector<float>& v) {
     jfloatArray a = env->NewFloatArray(static_cast<jsize>(v.size()));
@@ -142,6 +143,11 @@ Java_com_frequncer_app_NativeAudio_cancelStems(JNIEnv*, jobject) {
 }
 
 JNIEXPORT jfloat JNICALL
+Java_com_frequncer_app_NativeAudio_drumKitProgress(JNIEnv*, jobject) {
+    return drumKitProgress.load();
+}
+
+JNIEXPORT jfloat JNICALL
 Java_com_frequncer_app_NativeAudio_analyzeProgress(JNIEnv*, jobject) {
     return analyzeProgress.load();
 }
@@ -180,7 +186,9 @@ Java_com_frequncer_app_NativeAudio_buildDrumKit(JNIEnv* env, jobject, jfloatArra
     jfloat* ptr = env->GetFloatArrayElements(data, nullptr);
     DrumKit kit;
     if (ptr) {
-        kit = buildDrumKit(ptr, static_cast<size_t>(n), sampleRate, sensitivity);
+        drumKitProgress.store(0.0f);
+        kit = buildDrumKit(ptr, static_cast<size_t>(n), sampleRate, sensitivity,
+                           [](float p) { drumKitProgress.store(p); });
         env->ReleaseFloatArrayElements(data, ptr, JNI_ABORT);
     }
     jobjectArray result = env->NewObjectArray(kDrumCount + 2, env->FindClass("java/lang/Object"), nullptr);

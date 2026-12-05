@@ -24,7 +24,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AssistChip
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
@@ -41,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -98,7 +100,22 @@ class MainActivity : ComponentActivity() {
     private var hitSource by mutableStateOf<Sound?>(null)
 
     private val library by lazy { SoundLibrary(this) }
-    private val drumMachine by lazy { DrumMachine(library) }
+    // Undo / redo, 15 steps back: categories, locators, analyse results, drum machine edits.
+    private val undo = UndoStack(15)
+    private val drumMachine by lazy { DrumMachine(library, undo) }
+    // Why the app stopped last time (crash or killed), shown once so it can be reported.
+    private var crashReport by mutableStateOf<String?>(null)
+    // Start times of long jobs, for the elapsed / time-left display.
+    private var stemsStartedAt = 0L
+    private var analyseStartedAt = 0L
+    private var kitStartedAt = 0L
+    private var kitComparing by mutableStateOf(false)
+    private var kitProgress by mutableFloatStateOf(0f)
+    private var aiSeparating by mutableStateOf(false)
+    // Index (in chops) of the chop the user tapped, -1 = none.
+    private var selectedChop by mutableIntStateOf(-1)
+    // Locators when a flag drag started, for undo.
+    private var locatorsBeforeDrag: Pair<Float, Float>? = null
     // 0 = Sound, 1 = My sounds, 2 = Drum machine.
     private var tab by mutableIntStateOf(0)
     private var buildingKit by mutableStateOf(false)
@@ -109,6 +126,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashReport.install(this)
+        crashReport = runCatching { CrashReport.takeLastReport(this) }.getOrNull()
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 Surface(modifier = Modifier.fillMaxSize()) { Tabs() }
@@ -158,6 +177,7 @@ class MainActivity : ComponentActivity() {
     private fun dropOldStems() {
         stems = emptyList()
         hitMarks = emptyList()
+        undo.clear(HITS_SCOPE)
         hitSource = null
     }
 
@@ -177,7 +197,11 @@ class MainActivity : ComponentActivity() {
             drumFound = emptyList()
             hitMarks = emptyList()
             hitSource = null
+            undo.clear(HITS_SCOPE)
         }
+        // Edits of the previous sound (locators, chops, hit categories) no longer apply.
+        undo.clear(SOUND_SCOPE)
+        selectedChop = -1
         NativeAudio.stopSample()
         NativeAudio.loadSample(s.samples, s.sampleRate)
         startLoc = 0f
@@ -196,6 +220,7 @@ class MainActivity : ComponentActivity() {
     private suspend fun makeQuickStems(label: String, input: Sound): Boolean {
         separating = true
         stemProgress = 0f
+        stemsStartedAt = System.currentTimeMillis()
         val id = loadId
         dropOldStems()
         try {
@@ -218,6 +243,7 @@ class MainActivity : ComponentActivity() {
     private suspend fun makeAiStems(label: String, input: Sound): Boolean {
         separating = true
         stemProgress = 0f
+        stemsStartedAt = System.currentTimeMillis()
         val id = loadId
         dropOldStems()
         try {
@@ -228,7 +254,9 @@ class MainActivity : ComponentActivity() {
             }
             aiStatus = "AI separating (can take a few minutes)"
             stemProgress = 0f
-            val parts = withContext(Dispatchers.Default) { AiStems.separate(ctx, input) { stemProgress = it } }
+            stemsStartedAt = System.currentTimeMillis()
+            aiSeparating = true
+            val parts = withContext(Dispatchers.Default) { AiStems.separate(ctx, input) { } }
             if (id == loadId) stems = listOf(label to input) +
                 AiStems.STEM_NAMES.mapIndexed { i, name ->
                     name to Sound("${input.name} - $name", parts[i], AiStems.SAMPLE_RATE)
@@ -240,6 +268,7 @@ class MainActivity : ComponentActivity() {
             throw IllegalStateException("not enough memory for a sound this long. Use Selection to do it in parts")
         } finally {
             aiStatus = ""
+            aiSeparating = false
             separating = false
         }
     }
@@ -248,6 +277,39 @@ class MainActivity : ComponentActivity() {
         cue = frac
         NativeAudio.setSampleCue(frac)
         if (!NativeAudio.isSamplePlaying()) playhead = frac
+    }
+
+    private fun applyLocators(a: Float, b: Float) {
+        startLoc = a
+        endLoc = b
+        NativeAudio.setSampleRange(a, b)
+    }
+
+    /** Moves the locators as one undoable edit. */
+    private fun setLocators(label: String, a: Float, b: Float) {
+        val before = startLoc to endLoc
+        if (before == (a to b)) return
+        undo.run(label, SOUND_SCOPE, { applyLocators(before.first, before.second) }, { applyLocators(a, b) })
+    }
+
+    /** Replaces the found sounds as one undoable edit. */
+    private fun setChops(label: String, new: List<Chop>, clearSelection: Boolean = false) {
+        val before = chops
+        undo.run(label, SOUND_SCOPE, {
+            chops = before
+            if (clearSelection) selectedChop = -1
+        }, {
+            chops = new
+            if (clearSelection) selectedChop = -1
+        })
+    }
+
+    private fun setHitCategory(index: Int, type: DrumType) {
+        val before = hitMarks
+        val h = before.getOrNull(index) ?: return
+        if (h.drum == type.ordinal) return
+        val after = before.toMutableList().also { it[index] = h.copy(drum = type.ordinal) }
+        undo.run("Hit ${index + 1} to ${type.label}", HITS_SCOPE, { hitMarks = before }, { hitMarks = after })
     }
 
     private fun startRecording() {
@@ -274,6 +336,36 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun Tabs() {
         Column(Modifier.fillMaxSize()) {
+            crashReport?.let { report ->
+                Column(
+                    Modifier.fillMaxWidth().background(Color(0xFF4A2326)).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text("The app stopped last time. Please send a screenshot of this:", style = MaterialTheme.typography.titleSmall)
+                    SelectionContainer {
+                        Text(report, style = MaterialTheme.typography.bodySmall, maxLines = 30)
+                    }
+                    OutlinedButton(onClick = { crashReport = null }) { Text("Close") }
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val u = undo.undoLabel
+                val r = undo.redoLabel
+                OutlinedButton(
+                    onClick = { undo.undo()?.let { status = "Undid: $it" } },
+                    enabled = u != null,
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (u != null) "Undo: $u" else "Undo", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                OutlinedButton(
+                    onClick = { undo.redo()?.let { status = "Redid: $it" } },
+                    enabled = r != null,
+                    modifier = Modifier.weight(1f),
+                ) { Text(if (r != null) "Redo: $r" else "Redo", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+            }
             TabRow(selectedTabIndex = tab) {
                 listOf("Sound", "My sounds", "Drum machine").forEachIndexed { i, label ->
                     Tab(selected = tab == i, onClick = { tab = i }, text = { Text(label) })
@@ -388,6 +480,16 @@ class MainActivity : ComponentActivity() {
                         NativeAudio.setSampleRange(startLoc, endLoc)
                     },
                     onSeek = { moveCue(it) },
+                    onDragStart = { locatorsBeforeDrag = startLoc to endLoc },
+                    onDragEnd = {
+                        val before = locatorsBeforeDrag
+                        locatorsBeforeDrag = null
+                        val after = startLoc to endLoc
+                        if (before != null && before != after) {
+                            undo.add("Move flags", SOUND_SCOPE,
+                                { applyLocators(before.first, before.second) }, { applyLocators(after.first, after.second) })
+                        }
+                    },
                 )
                 Text(
                     "Start %.2f s   End %.2f s   (tap to set the playhead, drag a flag, pinch to zoom)"
@@ -447,16 +549,16 @@ class MainActivity : ComponentActivity() {
                     Button(onClick = { startStems(ai = true) }, enabled = !recording && !separating) { Text("AI stems + vocals") }
                 }
                 if (separating) {
-                    val what = aiStatus.ifEmpty { "Separating" }
-                    Text("$what: ${(stemProgress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
-                    LinearProgressIndicator(progress = { stemProgress }, modifier = Modifier.fillMaxWidth())
+                    JobProgress(aiStatus.ifEmpty { "Separating" }, stemProgress, stemsStartedAt)
                     OutlinedButton(onClick = { stopStems() }) { Text("Stop") }
                 }
-                LaunchedEffect(separating, aiStatus) {
-                    // The quick separator reports progress from C++; the AI path sets it directly.
-                    while (separating && aiStatus.isEmpty()) {
+                LaunchedEffect(separating, aiStatus, aiSeparating) {
+                    // Quick stems report progress from C++, AI stems estimate it between chunks;
+                    // the model download sets it directly.
+                    while (separating) {
+                        if (aiStatus.isEmpty()) stemProgress = NativeAudio.stemProgress()
+                        else if (aiSeparating) stemProgress = AiStems.liveProgress()
                         delay(200)
-                        stemProgress = NativeAudio.stemProgress()
                     }
                 }
                 if (stems.isNotEmpty()) {
@@ -512,19 +614,29 @@ class MainActivity : ComponentActivity() {
                                 }
                                 status = "Cutting and comparing every drum hit in ${drums.name}..."
                                 val amount = chopAmount
-                                val kit = withContext(Dispatchers.Default) {
-                                    NativeAudio.buildDrumKit(drums.samples, drums.sampleRate, amount)
+                                kitProgress = 0f
+                                kitStartedAt = System.currentTimeMillis()
+                                kitComparing = true
+                                val kit = try {
+                                    withContext(Dispatchers.Default) {
+                                        NativeAudio.buildDrumKit(drums.samples, drums.sampleRate, amount)
+                                    }
+                                } finally {
+                                    kitComparing = false
                                 }
                                 // The rebuilt drums become the drum machine's kit (pads 0..4).
-                                for (i in DRUM_NAMES.indices) {
-                                    val sound = kit[i] as FloatArray
-                                    drumMachine.setSound(
-                                        i,
-                                        if (sound.isEmpty()) null else KitSound("${DRUM_NAMES[i]} (song)", sound, drums.sampleRate),
-                                    )
+                                drumMachine.edit("Drum kit from song") {
+                                    for (i in DRUM_NAMES.indices) {
+                                        val sound = kit[i] as FloatArray
+                                        drumMachine.setSound(
+                                            i,
+                                            if (sound.isEmpty()) null else KitSound("${DRUM_NAMES[i]} (song)", sound, drums.sampleRate),
+                                        )
+                                    }
                                 }
                                 val counts = (kit[DRUM_NAMES.size] as FloatArray).map { it.toInt() }
                                 hitMarks = parseHitMarks(kit[DRUM_NAMES.size + 1] as IntArray)
+                                undo.clear(HITS_SCOPE)
                                 hitSource = drums
                                 drumHits = counts.take(DRUM_NAMES.size)
                                 drumFound = counts.drop(DRUM_NAMES.size)
@@ -539,6 +651,15 @@ class MainActivity : ComponentActivity() {
                     },
                     enabled = !recording && !buildingKit && !separating,
                 ) { Text(if (buildingKit) "Building drum kit..." else "Make drum kit (from Drums stem)") }
+                if (kitComparing) {
+                    LaunchedEffect(Unit) {
+                        while (true) {
+                            kitProgress = NativeAudio.drumKitProgress()
+                            delay(150)
+                        }
+                    }
+                    JobProgress("Comparing drum hits", kitProgress, kitStartedAt)
+                }
                 if (drumHits.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         DRUM_NAMES.forEachIndexed { i, name -> DrumPad(name, drumHits[i], drumFound.getOrElse(i) { 0 }, i) }
@@ -546,7 +667,7 @@ class MainActivity : ComponentActivity() {
                 }
                 val source = hitSource
                 if (hitMarks.isNotEmpty() && source != null) {
-                    HitGrid(hitMarks, source, library) { status = it }
+                    HitGrid(hitMarks, source, library, onCategory = { i, t -> setHitCategory(i, t) }) { status = it }
                 }
 
                 // Analyse: chop between the locators and sort each chop by sound type.
@@ -556,6 +677,7 @@ class MainActivity : ComponentActivity() {
                     onClick = {
                         analysing = true
                         analyseProgress = 0f
+                        analyseStartedAt = System.currentTimeMillis()
                         status = "Analysing..."
                         val from = startLoc
                         val to = endLoc
@@ -565,8 +687,8 @@ class MainActivity : ComponentActivity() {
                                 parseChops(NativeAudio.analyze(s.samples, s.sampleRate, amount, from, to))
                             }
                             if (sound === s) {
-                                chops = found
-                                status = "Found ${found.size} sounds"
+                                setChops("Analyse", found, clearSelection = true)
+                                status = "Found ${found.size} sounds: tap one to hear it and choose its category"
                             }
                             analysing = false
                         }
@@ -580,38 +702,54 @@ class MainActivity : ComponentActivity() {
                             analyseProgress = NativeAudio.analyzeProgress()
                         }
                     }
-                    Text("Analysing: ${(analyseProgress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
-                    LinearProgressIndicator(progress = { analyseProgress }, modifier = Modifier.fillMaxWidth())
+                    JobProgress("Analysing", analyseProgress, analyseStartedAt)
                 }
 
-                // Found sounds, grouped by type. Tap one to hear it.
-                SoundType.entries.forEach { type ->
-                    val ofType = chops.filter { it.type == type }
-                    if (ofType.isNotEmpty()) {
-                        Text("${type.label} (${ofType.size})", color = type.color, style = MaterialTheme.typography.titleSmall)
+                // Found sounds, in the 6 categories. Tap one to hear it, then put it in any
+                // category or add it to my sounds.
+                DrumType.SHOWN.forEach { cat ->
+                    val ofCat = chops.withIndex().filter { it.value.category == cat }
+                    if (ofCat.isNotEmpty()) {
+                        Text("${cat.label} (${ofCat.size})", color = Color(cat.color), style = MaterialTheme.typography.titleSmall)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ofType.forEachIndexed { i, chop ->
-                                AssistChip(
+                            ofCat.forEachIndexed { i, (index, chop) ->
+                                // Name the analysis type when it isn't the category (e.g. Bass in Other).
+                                val type = if (chop.type.category == cat) null else chop.type.label
+                                FilterChip(
+                                    selected = index == selectedChop,
                                     onClick = {
-                                        startLoc = chop.start
-                                        endLoc = chop.end
-                                        NativeAudio.setSampleRange(startLoc, endLoc)
+                                        selectedChop = index
+                                        applyLocators(chop.start, chop.end)
                                         moveCue(-1f)
                                         NativeAudio.playSample()
                                         samplePlaying = true
                                     },
-                                    label = { Text(listOfNotNull("${i + 1}", chop.note).joinToString(" ")) },
+                                    label = { Text(listOfNotNull("${i + 1}", type, chop.note).joinToString(" "), color = Color(cat.color)) },
                                 )
                             }
                         }
                     }
                 }
+                chops.getOrNull(selectedChop)?.let { chop ->
+                    val n = selectedChop
+                    Text("Selected sound: put it in", style = MaterialTheme.typography.bodySmall)
+                    CategoryButtons(chop.category) { t ->
+                        if (t != chop.category) {
+                            val new = chops.toMutableList().also { it[n] = chop.copy(userCategory = t) }
+                            setChops("Sound to ${t.label}", new)
+                        }
+                    }
+                    Button(onClick = {
+                        val a = (chop.start * s.samples.size).toInt().coerceIn(0, s.samples.size)
+                        val b = (chop.end * s.samples.size).toInt().coerceIn(a, s.samples.size)
+                        if (b > a) {
+                            val f = library.save(chop.category, s.samples.copyOfRange(a, b), s.sampleRate)
+                            status = "Saved \"${f.nameWithoutExtension}\" in my sounds / ${chop.category.label}"
+                        }
+                    }) { Text("Add to my sounds as ${chop.category.label}") }
+                }
                 if (chops.isNotEmpty()) {
-                    OutlinedButton(onClick = {
-                        startLoc = 0f
-                        endLoc = 1f
-                        NativeAudio.setSampleRange(startLoc, endLoc)
-                    }) { Text("Reset locators") }
+                    OutlinedButton(onClick = { setLocators("Reset flags", 0f, 1f) }) { Text("Reset locators") }
                 }
             }
 
@@ -636,6 +774,33 @@ class MainActivity : ComponentActivity() {
                 Text("Audio engine failed to start", color = MaterialTheme.colorScheme.error)
             }
         }
+    }
+
+    /**
+     * A long job's progress: percentage, bar, time so far and, once it can be estimated,
+     * time left. Updates continuously.
+     */
+    @Composable
+    private fun JobProgress(label: String, progress: Float, startedAt: Long) {
+        var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(startedAt) {
+            while (true) {
+                now = System.currentTimeMillis()
+                delay(250)
+            }
+        }
+        fun clock(ms: Long): String {
+            val sec = (ms / 1000).coerceAtLeast(0)
+            return "%d:%02d".format(sec / 60, sec % 60)
+        }
+        val elapsed = now - startedAt
+        val p = progress.coerceIn(0f, 1f)
+        val left = if (p > 0.03f && elapsed > 2000) ", about ${clock((elapsed * (1 - p) / p).toLong())} left" else ""
+        Text(
+            "$label: ${(p * 100).toInt()}%   (${clock(elapsed)}$left)",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
     }
 
     /** A drum pad: sounds the moment it is touched. Greyed out when that drum wasn't found. */
@@ -669,5 +834,10 @@ class MainActivity : ComponentActivity() {
 
         /** Put your own sounds in app/src/main/assets/samples to ship them with the app. */
         const val BUILT_IN_DIR = "samples"
+
+        /** Undo scope of edits to the loaded sound (forgotten when another sound is loaded). */
+        const val SOUND_SCOPE = "sound"
+        /** Undo scope of hit category changes (forgotten when the hits are made again). */
+        const val HITS_SCOPE = "hits"
     }
 }

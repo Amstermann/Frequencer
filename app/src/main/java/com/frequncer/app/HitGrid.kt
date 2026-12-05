@@ -1,5 +1,6 @@
 package com.frequncer.app
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -30,50 +32,94 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.io.File
 
-/** One hit found in the drums stem: sample range and the drum it was grouped with (-1 = none). */
-class HitMark(val start: Int, val end: Int, val drum: Int)
+/**
+ * One hit found in the drums stem: sample range, the drum the analysis grouped it with
+ * ([found], -1 = none, used to clean it up) and the category it is in now ([drum], an index
+ * into [DrumType.entries], which the user can change).
+ */
+data class HitMark(val start: Int, val end: Int, val found: Int, val drum: Int) {
+    val category: DrumType get() = DrumType.entries.getOrElse(drum) { DrumType.OTHER }
+}
 
 fun parseHitMarks(packed: IntArray): List<HitMark> =
-    (0 until packed.size / 3).map { HitMark(packed[3 * it], packed[3 * it + 1], packed[3 * it + 2]) }
-
-private val otherColor = 0xFF8A8F98
+    (0 until packed.size / 3).map {
+        val found = packed[3 * it + 2]
+        val drum = if (found in 0 until DrumType.OTHER.ordinal) found else DrumType.OTHER.ordinal
+        HitMark(packed[3 * it], packed[3 * it + 1], found, drum)
+    }
 
 /**
- * Every hit of the drums stem as a square, coloured by drum. Tap a square to hear it and
- * select it; then add it to my sounds under any drum type.
+ * The 6 categories as coloured buttons; the current one is filled. Used to put a hit or a
+ * chop into any category.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun HitGrid(hits: List<HitMark>, source: Sound, library: SoundLibrary, onStatus: (String) -> Unit) {
-    // Filter: -2 = all, -1 = other, 0..4 = a drum. Starts on kicks so the grid isn't huge.
-    var filter by remember(hits) { mutableIntStateOf(if (hits.any { it.drum == 0 }) 0 else -2) }
-    var selected by remember(hits) { mutableIntStateOf(-1) }
-    var selectedSound by remember(hits) { mutableStateOf<FloatArray?>(null) }
+fun CategoryButtons(current: DrumType?, onPick: (DrumType) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        DrumType.SHOWN.forEach { t ->
+            val c = Color(t.color)
+            if (t == current) {
+                Button(
+                    onClick = { onPick(t) },
+                    colors = ButtonDefaults.buttonColors(containerColor = c, contentColor = Color.Black),
+                ) { Text(t.label) }
+            } else {
+                OutlinedButton(
+                    onClick = { onPick(t) },
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = c),
+                    border = BorderStroke(1.dp, c),
+                ) { Text(t.label) }
+            }
+        }
+    }
+}
+
+/**
+ * Every hit of the drums stem as a square, coloured by its category. Tap a square to hear it
+ * and select it; then put it in any of the 6 categories ([onCategory], undoable) and add it
+ * to my sounds in that category's folder.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun HitGrid(
+    hits: List<HitMark>,
+    source: Sound,
+    library: SoundLibrary,
+    onCategory: (index: Int, DrumType) -> Unit,
+    onStatus: (String) -> Unit,
+) {
+    // Filter: null = all. Starts on kicks so the grid isn't huge.
+    var filter by remember(source) {
+        mutableStateOf(if (hits.any { it.category == DrumType.KICK }) DrumType.KICK else null)
+    }
+    var selected by remember(source) { mutableIntStateOf(-1) }
+    var selectedSound by remember(source) { mutableStateOf<FloatArray?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("All hits in the drums stem (${hits.size})", style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(selected = filter == -2, onClick = { filter = -2 }, label = { Text("All") })
-            DrumType.entries.forEachIndexed { i, t ->
-                val n = hits.count { it.drum == i }
-                if (n > 0) FilterChip(selected = filter == i, onClick = { filter = i }, label = { Text("${t.label} $n") })
+            FilterChip(selected = filter == null, onClick = { filter = null }, label = { Text("All") })
+            DrumType.SHOWN.forEach { t ->
+                val n = hits.count { it.category == t }
+                FilterChip(
+                    selected = filter == t,
+                    onClick = { filter = t },
+                    label = { Text("${t.label} $n", color = Color(t.color)) },
+                )
             }
-            val other = hits.count { it.drum !in DrumType.entries.indices }
-            if (other > 0) FilterChip(selected = filter == -1, onClick = { filter = -1 }, label = { Text("Other $other") })
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             hits.forEachIndexed { index, h ->
-                val show = filter == -2 || h.drum == filter || (filter == -1 && h.drum !in DrumType.entries.indices)
-                if (!show) return@forEachIndexed
-                val color = DrumType.entries.getOrNull(h.drum)?.color ?: otherColor
+                // The selected hit stays visible after moving it to another category.
+                if (filter != null && h.category != filter && index != selected) return@forEachIndexed
                 Box(
                     Modifier
                         .size(40.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(color).copy(alpha = if (index == selected) 1f else 0.55f))
+                        .background(Color(h.category.color).copy(alpha = if (index == selected) 1f else 0.55f))
                         .then(if (index == selected) Modifier.border(2.dp, Color.White, RoundedCornerShape(6.dp)) else Modifier)
                         .clickable {
-                            val s = NativeAudio.cleanHit(source.samples, source.sampleRate, h.start, h.end, h.drum)
+                            val s = NativeAudio.cleanHit(source.samples, source.sampleRate, h.start, h.end, h.found)
                             selected = index
                             selectedSound = s
                             preview(s, source.sampleRate)
@@ -85,18 +131,12 @@ fun HitGrid(hits: List<HitMark>, source: Sound, library: SoundLibrary, onStatus:
         val sel = hits.getOrNull(selected)
         val sound = selectedSound
         if (sel != null && sound != null) {
-            Text("Add hit ${selected + 1} to my sounds as:", style = MaterialTheme.typography.bodySmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                DrumType.entries.forEachIndexed { i, t ->
-                    val save = {
-                        val f: File = library.save(t, sound, source.sampleRate)
-                        onStatus("Saved \"${f.nameWithoutExtension}\" in my sounds / ${t.label}")
-                    }
-                    // The drum it was grouped with is the filled button.
-                    if (i == sel.drum) Button(onClick = save) { Text(t.label) }
-                    else OutlinedButton(onClick = save) { Text(t.label) }
-                }
-            }
+            Text("Hit ${selected + 1}: put it in", style = MaterialTheme.typography.bodySmall)
+            CategoryButtons(sel.category) { onCategory(selected, it) }
+            Button(onClick = {
+                val f: File = library.save(sel.category, sound, source.sampleRate)
+                onStatus("Saved \"${f.nameWithoutExtension}\" in my sounds / ${sel.category.label}")
+            }) { Text("Add to my sounds as ${sel.category.label}") }
         }
     }
 }
@@ -115,7 +155,8 @@ fun MySoundsScreen(library: SoundLibrary, dm: DrumMachine, onStatus: (String) ->
                 "The drum machine's Random kit picks from these folders.",
             style = MaterialTheme.typography.bodySmall,
         )
-        DrumType.entries.forEachIndexed { i, t ->
+        DrumType.SHOWN.forEach { t ->
+            val i = t.ordinal
             val files = remember(version) { library.sounds(t) }
             Text("${t.label} (${files.size})", color = Color(t.color), style = MaterialTheme.typography.titleSmall)
             if (files.isEmpty()) {
@@ -146,7 +187,7 @@ fun MySoundsScreen(library: SoundLibrary, dm: DrumMachine, onStatus: (String) ->
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = {
                         runCatching { library.load(sel) }.onSuccess {
-                            dm.setSound(i, it)
+                            dm.edit("${t.label} sound") { dm.setSound(i, it) }
                             onStatus("${sel.nameWithoutExtension} is the ${t.label} in the drum machine")
                         }.onFailure { onStatus("Could not load ${sel.name}: ${it.message}") }
                     }) { Text("Use in kit") }

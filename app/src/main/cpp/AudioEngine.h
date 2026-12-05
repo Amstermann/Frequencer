@@ -29,10 +29,10 @@ public:
     float samplePosition() const { return player_.position(); }
     void setSampleCue(float frac) { player_.setCue(frac); }
 
-    // Pads: one-shot sounds that play over everything else. 0..4 are the drum kit
-    // (kick, snare, hi-hat, crash, tom, also played by the sequencer); 5 is for previews.
-    static constexpr int kPadCount = 6;
-    static constexpr int kPreviewPad = 5;
+    // Pads: one-shot sounds that play over everything else. 0..5 are the drum kit
+    // (kick, snare, hi-hat, crash, tom, other; also played by the sequencer); 6 is for previews.
+    static constexpr int kPadCount = 7;
+    static constexpr int kPreviewPad = 6;
     void loadPad(int pad, const float* data, size_t numFrames, int sampleRate);
     void triggerPad(int pad) {
         if (pad >= 0 && pad < kPadCount) pads_[pad].play();

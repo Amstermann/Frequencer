@@ -64,6 +64,9 @@ object NativeAudio {
     /** Stops a running separateStems call; it then returns empty arrays. */
     external fun cancelStems()
 
+    /** Progress (0..1) of the running buildDrumKit call. */
+    external fun drumKitProgress(): Float
+
     /** Progress (0..1) of the running analyze call. */
     external fun analyzeProgress(): Float
 

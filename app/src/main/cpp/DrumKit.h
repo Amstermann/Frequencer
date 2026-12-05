@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <vector>
 
 // Builds one clean one-shot sample for each drum in a drum track (best: a drums stem).
@@ -30,7 +31,9 @@ struct DrumKit {
     std::array<int, kDrumCount> found{};                // how many hits sounded like this drum
 };
 
-DrumKit buildDrumKit(const float* samples, size_t numSamples, int sampleRate, float sensitivity);
+// progress (optional) gets 0..1 as the work advances.
+DrumKit buildDrumKit(const float* samples, size_t numSamples, int sampleRate, float sensitivity,
+                     const std::function<void(float)>& progress = nullptr);
 
 // Exposed for tests: cleanup applied to every rebuilt drum.
 void cleanUpDrum(std::vector<float>& x, int sampleRate, Drum drum);

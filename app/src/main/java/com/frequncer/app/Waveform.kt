@@ -91,6 +91,9 @@ fun WaveformEditor(
     onLocatorChange: (Locator, Float) -> Unit,
     onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    // Called when a flag drag begins and ends (for undo).
+    onDragStart: () -> Unit = {},
+    onDragEnd: () -> Unit = {},
 ) {
     val summary = remember(samples) { PeakSummary(samples) }
     // Visible window: [viewStart, viewStart + 1/zoom]. Reset when the sound changes.
@@ -104,6 +107,8 @@ fun WaveformEditor(
     val currentEnd by rememberUpdatedState(end)
     val onChange by rememberUpdatedState(onLocatorChange)
     val seek by rememberUpdatedState(onSeek)
+    val dragStart by rememberUpdatedState(onDragStart)
+    val dragEnd by rememberUpdatedState(onDragEnd)
 
     fun clampView() {
         viewStart = viewStart.coerceIn(0f, 1f - 1f / zoom)
@@ -132,6 +137,7 @@ fun WaveformEditor(
 
                     // Stays a tap until the finger moves past the touch slop or a second one lands.
                     var isTap = true
+                    var dragStarted = false
                     val slop = viewConfiguration.touchSlop
 
                     do {
@@ -158,6 +164,10 @@ fun WaveformEditor(
                             val change = pressed[0]
                             val target = dragging
                             if (target != null) {
+                                if (!dragStarted) {
+                                    dragStarted = true
+                                    dragStart()
+                                }
                                 onChange(target, fracAt(change.position.x))
                             } else {
                                 viewStart -= (change.position.x - change.previousPosition.x) / width / zoom
@@ -166,6 +176,7 @@ fun WaveformEditor(
                             change.consume()
                         }
                     } while (event.changes.any { it.pressed })
+                    if (dragStarted) dragEnd()
                     if (isTap) seek(fracAt(down.position.x))
                 }
             },
@@ -197,8 +208,9 @@ fun WaveformEditor(
             val cx0 = xOf(c.start)
             val cx1 = xOf(c.end)
             if (cx1 < 0f || cx0 > w) continue
-            drawRect(c.type.color, Offset(max(0f, cx0), h - band), Size(min(w, cx1) - max(0f, cx0), band))
-            if (cx0 >= 0f) drawLine(c.type.color.copy(alpha = 0.7f), Offset(cx0, 0f), Offset(cx0, h - band), 1.5f)
+            val color = Color(c.category.color)
+            drawRect(color, Offset(max(0f, cx0), h - band), Size(min(w, cx1) - max(0f, cx0), band))
+            if (cx0 >= 0f) drawLine(color.copy(alpha = 0.7f), Offset(cx0, 0f), Offset(cx0, h - band), 1.5f)
         }
 
         // Dim everything outside the start..end region.

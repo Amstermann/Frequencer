@@ -8,9 +8,10 @@
 // Turning a drum machine pattern into files: a MIDI file of the notes, a seamless audio
 // loop, and mono 16-bit WAV encoding (also used to save sounds).
 
-constexpr int kExportRows = 5;  // kick, snare, hi-hat, crash, tom (same order as the pads)
+constexpr int kExportRows = 6;  // kick, snare, hi-hat, crash, tom, other (same order as the pads)
 
-// General MIDI drum notes for the rows: kick 36, snare 38, closed hi-hat 42, crash 49, tom 45.
+// General MIDI drum notes for the rows: kick 36, snare 38, closed hi-hat 42, crash 49, tom 45,
+// other 39 (hand clap).
 extern const std::array<int, kExportRows> kGmDrumNotes;
 
 // Mono 16-bit PCM WAV file bytes.

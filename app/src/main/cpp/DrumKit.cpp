@@ -395,13 +395,19 @@ void cleanUpDrum(std::vector<float>& x, int sampleRate, Drum drum) {
     }
 }
 
-DrumKit buildDrumKit(const float* samples, size_t numSamples, int sampleRate, float sensitivity) {
+DrumKit buildDrumKit(const float* samples, size_t numSamples, int sampleRate, float sensitivity,
+                     const std::function<void(float)>& progress) {
     DrumKit kit;
+    auto report = [&](float p) {
+        if (progress) progress(p);
+    };
     if (!samples || numSamples == 0 || sampleRate <= 0) return kit;
+    report(0.0f);
     // Find every hit, also fast fills (16ths): the grouping below sorts out false ones.
     const float findAll = 0.8f + 0.2f * std::clamp(sensitivity, 0.0f, 1.0f);
     const std::vector<Chop> chops =
-        analyzeSound(samples, numSamples, sampleRate, findAll, 0, numSamples, /*drumsOnly=*/true);
+        analyzeSound(samples, numSamples, sampleRate, findAll, 0, numSamples, /*drumsOnly=*/true,
+                     [&](float p) { report(0.35f * p); });  // finding hits: 0-35%
     const Floor floor = bleedFloor(samples, numSamples, sampleRate);
 
     // 1. Fingerprint every hit; the first guess of what it is comes from the analyser.
@@ -411,12 +417,15 @@ DrumKit buildDrumKit(const float* samples, size_t numSamples, int sampleRate, fl
         if (d < 0 || c.end - c.start < static_cast<size_t>(0.02 * sampleRate)) continue;
         hits.push_back(fingerprint(samples, c, sampleRate, floor));
         hits.back().label = d;
+        if (hits.size() % 16 == 0) report(0.35f + 0.15f * static_cast<float>(&c - chops.data()) / chops.size());
     }
     const size_t n = hits.size();
     if (n == 0) return kit;
     std::vector<float> sim(n * n);
-    for (size_t i = 0; i < n; ++i)
+    for (size_t i = 0; i < n; ++i) {
         for (size_t j = i; j < n; ++j) sim[i * n + j] = sim[j * n + i] = i == j ? 1.0f : similarity(hits[i], hits[j]);
+        if (i % 32 == 0) report(0.5f + 0.15f * static_cast<float>(i) / static_cast<float>(n));  // comparing: 50-65%
+    }
 
     // 2. Compare all hits with each other and group the ones that sound alike, without
     // trusting the first guess: loudest hits first, each joins the group whose typical hit
@@ -719,7 +728,10 @@ DrumKit buildDrumKit(const float* samples, size_t numSamples, int sampleRate, fl
 
     // Pass 1: build every drum from the track as it is.
     std::array<Built, kDrumCount> first;
-    for (int d = 0; d < kDrumCount; ++d) first[d] = buildOne(d, samples);
+    for (int d = 0; d < kDrumCount; ++d) {
+        report(0.65f + 0.15f * static_cast<float>(d) / kDrumCount);  // building: 65-80%
+        first[d] = buildOne(d, samples);
+    }
 
     // Pass 2: drums that repeat exactly are now known, so take every one of their hits out
     // of the track (lined up and level-matched). What remains under each hit is the hit
@@ -772,6 +784,7 @@ DrumKit buildDrumKit(const float* samples, size_t numSamples, int sampleRate, fl
         };
         apply(-1, -1.0f);
         for (int d = 0; d < kDrumCount; ++d) {
+            report(0.8f + 0.2f * static_cast<float>(d) / kDrumCount);  // cleaning: 80-100%
             apply(d, 1.0f);   // this drum's own hits back in
             Built again = buildOne(d, work.data());
             apply(d, -1.0f);
@@ -789,5 +802,6 @@ DrumKit buildDrumKit(const float* samples, size_t numSamples, int sampleRate, fl
         kit.hits[d] = first[d].used;
         for (size_t i = 0; i < n; ++i) kit.found[d] += hits[i].label == d;
     }
+    report(1.0f);
     return kit;
 }

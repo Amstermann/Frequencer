@@ -9,7 +9,7 @@
 // buffer and gets told, sample-accurately, which steps start inside that buffer.
 class StepSequencer {
 public:
-    static constexpr int kRows = 5;
+    static constexpr int kRows = 6;  // kick, snare, hi-hat, crash, tom, other
     static constexpr int kSteps = 16;
 
     void setStep(int row, int step, bool on) {
