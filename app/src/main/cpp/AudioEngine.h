@@ -2,11 +2,13 @@
 
 #include <memory>
 #include <mutex>
+#include <vector>
 #include <oboe/Oboe.h>
 
+#include "SamplePlayer.h"
 #include "SineOscillator.h"
 
-// Owns the low-latency Oboe output stream. Step 1: plays a test tone.
+// Owns the low-latency Oboe output stream. Plays a test tone and one loaded sample.
 class AudioEngine : public oboe::AudioStreamDataCallback,
                     public oboe::AudioStreamErrorCallback {
 public:
@@ -14,6 +16,12 @@ public:
     void stop();
     void setToneOn(bool on) { osc_.setOn(on); }
     void setFrequency(float hz) { osc_.setFrequency(hz); }
+
+    // Mono sample at its own rate; converted to the stream's rate here.
+    void loadSample(const float* data, size_t numFrames, int sampleRate);
+    void playSample() { player_.play(); }
+    void stopSample() { player_.stop(); }
+    bool isSamplePlaying() const { return player_.isPlaying(); }
 
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream* stream,
                                           void* audioData,
@@ -25,5 +33,12 @@ private:
 
     std::mutex lock_;
     std::shared_ptr<oboe::AudioStream> stream_;
+    void reloadSampleForStream();
+
     SineOscillator osc_;
+    SamplePlayer player_;
+    // Original sample, kept so it can be converted again if the stream's rate changes.
+    std::vector<float> sourceSample_;
+    int sourceRate_ = 0;
+    int streamRate_ = 0;
 };

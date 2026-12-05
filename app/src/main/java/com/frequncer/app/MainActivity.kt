@@ -1,53 +1,66 @@
 package com.frequncer.app
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
     // UI state lives here so it survives the engine being stopped in the background.
     private var engineReady by mutableStateOf(true)
-    private var playing by mutableStateOf(false)
+    private var toneOn by mutableStateOf(false)
     private var frequency by mutableFloatStateOf(440f)
+    private var sound by mutableStateOf<Sound?>(null)
+    private var status by mutableStateOf("")
+    private val recorder = Recorder()
+    private var recording by mutableStateOf(false)
+
+    private val builtInSounds: List<String> by lazy {
+        assets.list(BUILT_IN_DIR).orEmpty().filterNot { it.endsWith(".txt") }.sorted()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    TestToneScreen(
-                        engineReady = engineReady,
-                        playing = playing,
-                        frequency = frequency,
-                        onTogglePlay = {
-                            playing = !playing
-                            NativeAudio.setToneOn(playing)
-                        },
-                        onFrequencyChange = {
-                            frequency = it
-                            NativeAudio.setFrequency(it)
-                        },
-                    )
-                }
+                Surface(modifier = Modifier.fillMaxSize()) { Screen() }
             }
         }
     }
@@ -56,45 +69,158 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         engineReady = NativeAudio.start()
         NativeAudio.setFrequency(frequency)
-        NativeAudio.setToneOn(playing)
+        NativeAudio.setToneOn(toneOn)
     }
 
     override fun onStop() {
+        if (recording) finishRecording()
         // Release the audio device when the app is not visible.
         NativeAudio.stop()
         super.onStop()
     }
-}
 
-@Composable
-private fun TestToneScreen(
-    engineReady: Boolean,
-    playing: Boolean,
-    frequency: Float,
-    onTogglePlay: () -> Unit,
-    onFrequencyChange: (Float) -> Unit,
-) {
-    Column(
-        modifier = Modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("Frequncer", style = MaterialTheme.typography.headlineMedium)
-        Text("Step 1: audio engine test tone")
+    private fun useSound(s: Sound) {
+        NativeAudio.stopSample()
+        NativeAudio.loadSample(s.samples, s.sampleRate)
+        sound = s
+        status = "Loaded ${s.name} (%.1f s, %d Hz)".format(s.seconds, s.sampleRate)
+    }
 
-        Button(onClick = onTogglePlay) {
-            Text(if (playing) "Stop tone" else "Play tone")
+    private fun startRecording() {
+        NativeAudio.stopSample()
+        recording = recorder.start()
+        status = if (recording) "Recording..." else "Could not open the microphone"
+    }
+
+    private fun finishRecording() {
+        val samples = recorder.stop()
+        recording = false
+        if (samples.isEmpty()) {
+            status = "Recording was empty"
+        } else {
+            useSound(Sound("Recording", samples, Recorder.SAMPLE_RATE))
+        }
+    }
+
+    private fun displayName(uri: Uri): String =
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: uri.lastPathSegment ?: "Sound"
+
+    @Composable
+    private fun Screen() {
+        val scope = rememberCoroutineScope()
+
+        fun load(label: String, block: () -> Sound) {
+            status = "Loading $label..."
+            scope.launch {
+                try {
+                    val s = withContext(Dispatchers.IO) { block() }
+                    useSound(s)
+                } catch (e: Exception) {
+                    status = "Could not load $label: ${e.message}"
+                }
+            }
         }
 
-        Text("${frequency.toInt()} Hz")
-        Slider(
-            value = frequency,
-            onValueChange = onFrequencyChange,
-            valueRange = 55f..1760f,
-        )
-
-        if (!engineReady) {
-            Text("Audio engine failed to start", color = MaterialTheme.colorScheme.error)
+        val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) {
+                val name = displayName(uri)
+                load(name) { AudioDecoder.decode(this, uri, name) }
+            }
         }
+        val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) startRecording() else status = "Microphone permission is needed to record"
+        }
+
+        // The sample stops by itself at its end; poll so the button label follows.
+        var samplePlaying by remember { mutableStateOf(false) }
+        LaunchedEffect(samplePlaying) {
+            while (samplePlaying) {
+                delay(100)
+                if (!NativeAudio.isSamplePlaying()) samplePlaying = false
+            }
+        }
+
+        Column(
+            modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text("Frequncer", style = MaterialTheme.typography.headlineMedium)
+
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = { pickFile.launch(arrayOf("audio/*")) }, enabled = !recording) {
+                    Text("Load sound")
+                }
+                Button(onClick = {
+                    when {
+                        recording -> finishRecording()
+                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) ==
+                            PackageManager.PERMISSION_GRANTED -> startRecording()
+                        else -> askMic.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                }) {
+                    Text(if (recording) "Stop recording" else "Record")
+                }
+            }
+
+            if (builtInSounds.isNotEmpty()) {
+                Text("Built-in sounds", style = MaterialTheme.typography.titleSmall)
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    builtInSounds.forEach { file ->
+                        FilterChip(
+                            selected = sound?.name == file,
+                            onClick = { load(file) { AudioDecoder.decodeAsset(this@MainActivity, "$BUILT_IN_DIR/$file") } },
+                            label = { Text(file) },
+                            enabled = !recording,
+                        )
+                    }
+                }
+            }
+
+            if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
+
+            sound?.let { s ->
+                Waveform(s.samples, Modifier.fillMaxWidth())
+                Button(
+                    onClick = {
+                        if (samplePlaying) {
+                            NativeAudio.stopSample()
+                            samplePlaying = false
+                        } else {
+                            NativeAudio.playSample()
+                            samplePlaying = true
+                        }
+                    },
+                    enabled = !recording,
+                ) { Text(if (samplePlaying) "Stop" else "Play") }
+            }
+
+            Text("Test tone", style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = {
+                    toneOn = !toneOn
+                    NativeAudio.setToneOn(toneOn)
+                }) { Text(if (toneOn) "Tone off" else "Tone on") }
+                Text("${frequency.toInt()} Hz", modifier = Modifier.padding(top = 12.dp))
+            }
+            Slider(
+                value = frequency,
+                onValueChange = {
+                    frequency = it
+                    NativeAudio.setFrequency(it)
+                },
+                valueRange = 55f..1760f,
+            )
+
+            if (!engineReady) {
+                Text("Audio engine failed to start", color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+
+    companion object {
+        /** Put your own sounds in app/src/main/assets/samples to ship them with the app. */
+        const val BUILT_IN_DIR = "samples"
     }
 }

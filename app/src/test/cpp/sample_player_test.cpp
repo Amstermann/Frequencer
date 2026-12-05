@@ -1,0 +1,73 @@
+// Desktop test for Resampler and SamplePlayer.
+// Build: g++ -std=c++17 -pthread -I app/src/main/cpp app/src/test/cpp/sample_player_test.cpp
+#include <cassert>
+#include <cmath>
+#include <cstdio>
+#include <vector>
+
+#include "Resampler.h"
+#include "SamplePlayer.h"
+
+static void testResampler() {
+    std::vector<float> ramp(441);
+    for (size_t i = 0; i < ramp.size(); ++i) ramp[i] = static_cast<float>(i);
+
+    // Same rate: copy.
+    assert(resampleLinear(ramp.data(), ramp.size(), 48000, 48000) == ramp);
+    // 44.1k -> 48k: length scales, values stay on the ramp.
+    auto up = resampleLinear(ramp.data(), ramp.size(), 44100, 48000);
+    assert(up.size() == 480);
+    for (size_t i = 0; i < up.size(); ++i) {
+        const double expected = std::fmin(i * 44100.0 / 48000.0, 440.0);  // holds last value at the end
+        assert(std::fabs(up[i] - static_cast<float>(expected)) < 1e-3f);
+    }
+    // Downsample halves length.
+    assert(resampleLinear(ramp.data(), 440, 96000, 48000).size() == 220);
+    // Empty / bad input.
+    assert(resampleLinear(nullptr, 0, 44100, 48000).empty());
+    assert(resampleLinear(ramp.data(), ramp.size(), 0, 48000).empty());
+}
+
+static void testPlayer() {
+    SamplePlayer p;
+    std::vector<float> buf(20, 0.0f);
+
+    // Nothing loaded: render is a no-op even if play() was called.
+    p.play();
+    p.render(buf.data(), 10, 2);
+    for (float s : buf) assert(s == 0.0f);
+
+    p.setSample({0.1f, 0.2f, 0.3f});
+    assert(!p.isPlaying());  // loading stops playback
+    p.render(buf.data(), 10, 2);
+    for (float s : buf) assert(s == 0.0f);
+
+    // Plays once, adds into both channels, then stops by itself.
+    std::fill(buf.begin(), buf.end(), 0.5f);
+    p.play();
+    p.render(buf.data(), 10, 2);
+    assert(std::fabs(buf[0] - 0.6f) < 1e-6f && std::fabs(buf[1] - 0.6f) < 1e-6f);
+    assert(std::fabs(buf[4] - 0.8f) < 1e-6f);
+    assert(buf[6] == 0.5f);  // past the end: untouched
+    assert(!p.isPlaying());
+
+    // play() again restarts from the beginning; stop() halts mid-way.
+    std::vector<float> mono(2, 0.0f);
+    p.play();
+    p.render(mono.data(), 2, 1);
+    assert(std::fabs(mono[0] - 0.1f) < 1e-6f && std::fabs(mono[1] - 0.2f) < 1e-6f);
+    p.stop();
+    std::fill(mono.begin(), mono.end(), 0.0f);
+    p.render(mono.data(), 2, 1);
+    assert(mono[0] == 0.0f);
+    p.play();
+    p.render(mono.data(), 1, 1);
+    assert(std::fabs(mono[0] - 0.1f) < 1e-6f);
+}
+
+int main() {
+    testResampler();
+    testPlayer();
+    std::puts("Resampler and SamplePlayer tests passed");
+    return 0;
+}

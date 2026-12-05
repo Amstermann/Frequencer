@@ -1,6 +1,9 @@
 #include "AudioEngine.h"
 
 #include <android/log.h>
+#include <algorithm>
+
+#include "Resampler.h"
 
 #define LOG_TAG "FrequncerAudio"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
@@ -22,7 +25,24 @@ bool AudioEngine::openStream() {
         return false;
     }
     osc_.setSampleRate(stream_->getSampleRate());
+    if (stream_->getSampleRate() != streamRate_) {
+        streamRate_ = stream_->getSampleRate();
+        reloadSampleForStream();
+    }
     return true;
+}
+
+void AudioEngine::loadSample(const float* data, size_t numFrames, int sampleRate) {
+    std::lock_guard<std::mutex> guard(lock_);
+    sourceSample_.assign(data, data + numFrames);
+    sourceRate_ = sampleRate;
+    reloadSampleForStream();
+}
+
+void AudioEngine::reloadSampleForStream() {
+    if (sourceSample_.empty() || streamRate_ <= 0) return;
+    player_.setSample(resampleLinear(sourceSample_.data(), sourceSample_.size(),
+                                     sourceRate_, streamRate_));
 }
 
 bool AudioEngine::start() {
@@ -50,7 +70,11 @@ void AudioEngine::stop() {
 oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream,
                                                    void* audioData,
                                                    int32_t numFrames) {
-    osc_.render(static_cast<float*>(audioData), numFrames, stream->getChannelCount());
+    auto* out = static_cast<float*>(audioData);
+    const int channels = stream->getChannelCount();
+    osc_.render(out, numFrames, channels);  // writes the buffer
+    player_.render(out, numFrames, channels);  // adds to it
+    for (int i = 0; i < numFrames * channels; ++i) out[i] = std::clamp(out[i], -1.0f, 1.0f);
     return oboe::DataCallbackResult::Continue;
 }
 
