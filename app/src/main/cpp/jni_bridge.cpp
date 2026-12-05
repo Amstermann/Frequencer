@@ -325,7 +325,10 @@ TempoInfo unpackTempo(const std::vector<float>& v) {
     t.bpm = v[0];
     t.confidence = v[1];
     t.firstDownbeat = static_cast<int>(v[2]);
-    for (size_t i = 3; i < v.size(); ++i) t.beats.push_back(v[i]);
+    // Beats, then optionally -1 and the bar starts.
+    size_t i = 3;
+    for (; i < v.size() && v[i] >= 0.0f; ++i) t.beats.push_back(v[i]);
+    for (++i; i < v.size(); ++i) t.downbeats.push_back(v[i]);
     if (static_cast<size_t>(t.firstDownbeat) >= t.beats.size()) t.firstDownbeat = 0;
     return t;
 }

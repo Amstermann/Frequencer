@@ -175,7 +175,7 @@ object AiStems {
         return out.toList()
     }
 
-    private fun resample(x: FloatArray, from: Int, to: Int): FloatArray {
+    internal fun resample(x: FloatArray, from: Int, to: Int): FloatArray {
         if (from == to || x.isEmpty()) return x
         val step = from.toDouble() / to
         val n = (x.size / step).toInt()

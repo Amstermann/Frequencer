@@ -13,6 +13,7 @@ struct TempoInfo {
     float confidence = 0;   // 0..1
     std::vector<double> beats;  // beat times in seconds
     int firstDownbeat = 0;  // index in beats of the first "1" of a bar (4/4 assumed)
+    std::vector<double> downbeats;  // bar starts, when known from elsewhere (AI beat finder)
 };
 
 // Finds the tempo (70..180 BPM) and every beat, following small tempo drift.

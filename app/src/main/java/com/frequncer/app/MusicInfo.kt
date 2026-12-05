@@ -2,20 +2,47 @@ package com.frequncer.app
 
 import kotlin.math.roundToInt
 
-/** Tempo and beat grid of a sound (from NativeAudio.detectTempo). */
+/**
+ * Tempo and beat grid of a sound. Packed as NativeAudio.detectTempo gives it:
+ * [bpm (0 = none), confidence, first downbeat index, beat times s...], optionally followed
+ * by -1 and the bar start times found by the AI beat finder.
+ */
 class Tempo(val raw: FloatArray) {
     val bpm: Float get() = raw.getOrElse(0) { 0f }
     val confidence: Float get() = raw.getOrElse(1) { 0f }
     val found: Boolean get() = bpm > 0f
     private val firstDownbeat: Int get() = raw.getOrElse(2) { 0f }.toInt()
+    private val marker: Int get() = (3 until raw.size).firstOrNull { raw[it] < 0f } ?: raw.size
     /** Beat times in seconds. */
-    val beats: List<Float> get() = if (raw.size > 3) raw.asList().subList(3, raw.size) else emptyList()
-    /** Bar start times (every 4th beat from the first downbeat). */
-    val bars: List<Float> get() = beats.drop(firstDownbeat).filterIndexed { i, _ -> i % 4 == 0 }
-    val label: String get() = if (found) "%.1f BPM".format(bpm) else "no steady beat"
+    val beats: List<Float> get() = if (raw.size > 3) raw.asList().subList(3, marker) else emptyList()
+    /** True when the AI beat finder made it (it also finds the bar starts itself). */
+    val fromAi: Boolean get() = marker < raw.size
+    /** Bar start times: as found by the AI, else every 4th beat from the first downbeat. */
+    val bars: List<Float>
+        get() = if (fromAi) raw.asList().subList(marker + 1, raw.size)
+        else beats.drop(firstDownbeat).filterIndexed { i, _ -> i % 4 == 0 }
+    val label: String
+        get() = if (found) "%.1f BPM%s".format(bpm, if (fromAi) " (AI)" else "") else "no steady beat"
 
     /** Seconds per bar (4/4). */
     val barSeconds: Float get() = if (found) 240f / bpm else 0f
+
+    companion object {
+        /** From beat and bar start times (the AI beat finder). */
+        fun fromBeats(beats: List<Float>, bars: List<Float>): Tempo {
+            val gaps = beats.zipWithNext { a, b -> b - a }.sorted()
+            val bpm = if (gaps.size >= 2) 60f / gaps[gaps.size / 2] else 0f
+            val first = bars.firstOrNull()?.let { d -> beats.indexOfFirst { it >= d - 0.001f } }?.coerceAtLeast(0) ?: 0
+            val raw = FloatArray(3 + beats.size + 1 + bars.size)
+            raw[0] = bpm
+            raw[1] = 1f
+            raw[2] = first.toFloat()
+            beats.forEachIndexed { i, b -> raw[3 + i] = b }
+            raw[3 + beats.size] = -1f
+            bars.forEachIndexed { i, b -> raw[4 + beats.size + i] = b }
+            return Tempo(raw)
+        }
+    }
 }
 
 private val KEY_NAMES = arrayOf("C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")

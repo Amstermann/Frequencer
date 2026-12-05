@@ -413,7 +413,10 @@ std::vector<SongPart> detectSongParts(const float* x, size_t n, int sampleRate, 
 
     // Blocks: bars when there is a beat grid, else 2-second blocks.
     std::vector<double> edges{0.0};
-    if (tempo.bpm > 0 && tempo.beats.size() > static_cast<size_t>(tempo.firstDownbeat) + 8) {
+    if (tempo.downbeats.size() >= 8) {
+        for (double d : tempo.downbeats)
+            if (d > edges.back() + 0.5) edges.push_back(d);
+    } else if (tempo.bpm > 0 && tempo.beats.size() > static_cast<size_t>(tempo.firstDownbeat) + 8) {
         for (size_t k = static_cast<size_t>(tempo.firstDownbeat); k < tempo.beats.size(); k += 4)
             if (tempo.beats[k] > edges.back() + 0.5) edges.push_back(tempo.beats[k]);
     } else {

@@ -137,6 +137,15 @@ int main() {
     assert(parts[0].group == parts[2].group && parts[1].group == parts[3].group && parts[0].group != parts[1].group);
     assert(parts[1].label == PartLabel::Chorus && parts[0].label == PartLabel::Verse);
 
+    // With the bar starts given (as the AI beat finder gives them), the same parts.
+    {
+        TempoInfo withBars = tempo;
+        for (int b = 0; b < bars; ++b) withBars.downbeats.push_back(start + b * 4 * beat);
+        const std::vector<SongPart> p2 = detectSongParts(song.data(), song.size(), kRate, withBars);
+        assert(p2.size() == 4 && std::fabs(p2[2].start - (start + 32 * 4 * beat)) < 0.01);
+        std::printf("parts from given bar starts: %zu\n", p2.size());
+    }
+
     // Snap to the attack: 60 ms after a kick snaps back to it.
     const size_t kick = static_cast<size_t>((start + 8 * beat) * kRate);
     const size_t snapped = nearestAttack(drums.data(), drums.size(), kRate, kick + kRate * 6 / 100, kRate / 10);

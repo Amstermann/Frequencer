@@ -138,6 +138,30 @@ class MainActivity : ComponentActivity() {
     private var grooveStartedAt = 0L
     private var grooveProgressValue by mutableFloatStateOf(0f)
     private val partsLibrary by lazy { PartsLibrary(this) }
+    // AI beat finder: on the phone or not, downloading, busy finding beats.
+    private var beatModelReady by mutableStateOf(false)
+    private var beatDownloading by mutableStateOf(false)
+    private var beatDownloadProgress by mutableFloatStateOf(0f)
+    private var tempoBusy by mutableStateOf(false)
+    private var tempoProgress by mutableFloatStateOf(0f)
+
+    /**
+     * Tempo, beats and bars of [s]: with the AI beat finder when it is on the phone (falls
+     * back to the quick finder if it fails), else the quick finder.
+     */
+    private suspend fun findTempo(s: Sound): Tempo = withContext(Dispatchers.Default) {
+        val quick = { Tempo(NativeAudio.detectTempo(s.samples, s.sampleRate)) }
+        if (!BeatModel.isReady(this@MainActivity)) return@withContext quick()
+        try {
+            BeatModel.findBeats(this@MainActivity, s)
+        } catch (e: AiStems.StoppedException) {
+            throw e
+        } catch (e: Throwable) {
+            android.util.Log.e("Frequncer", "AI beat finder failed", e)
+            withContext(Dispatchers.Main) { status = "AI beat finder failed (${e.message}), used the quick one" }
+            quick()
+        }
+    }
     // 0 = Sound, 1 = My sounds, 2 = Drum machine.
     private var tab by mutableIntStateOf(0)
     private var buildingKit by mutableStateOf(false)
@@ -887,12 +911,27 @@ class MainActivity : ComponentActivity() {
         }
 
         // Tempo and key, each with its own switch; found again for every sound or stem.
-        LaunchedEffect(s, tempoOn) {
+        LaunchedEffect(Unit) { beatModelReady = BeatModel.isReady(this@MainActivity) }
+        LaunchedEffect(s, tempoOn, beatModelReady) {
             if (tempoOn && tempoSound !== s) {
-                val t = withContext(Dispatchers.Default) { Tempo(NativeAudio.detectTempo(s.samples, s.sampleRate)) }
-                if (sound === s) {
-                    tempo = t
-                    tempoSound = s
+                tempoBusy = true
+                tempoProgress = 0f
+                try {
+                    val t = findTempo(s)
+                    if (sound === s) {
+                        tempo = t
+                        tempoSound = s
+                    }
+                } finally {
+                    tempoBusy = false
+                }
+            }
+        }
+        if (tempoBusy && beatModelReady) {
+            LaunchedEffect(Unit) {
+                while (true) {
+                    tempoProgress = BeatModel.progress()
+                    delay(200)
                 }
             }
         }
@@ -910,10 +949,33 @@ class MainActivity : ComponentActivity() {
             Text(
                 "Tempo: " + when {
                     !tempoOn -> "off"
-                    tempoSound !== s -> "finding..."
+                    tempoSound !== s -> if (beatModelReady) "AI finding beats and bars... ${(tempoProgress * 100).toInt()}%" else "finding..."
                     else -> tempo?.label ?: ""
                 },
             )
+        }
+        if (!beatModelReady) {
+            if (beatDownloading) {
+                Text("Downloading the AI beat finder: ${(beatDownloadProgress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                LinearProgressIndicator(progress = { beatDownloadProgress }, modifier = Modifier.fillMaxWidth())
+            } else {
+                OutlinedButton(onClick = {
+                    beatDownloading = true
+                    beatDownloadProgress = 0f
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) { BeatModel.download(this@MainActivity) { beatDownloadProgress = it } }
+                            tempoSound = null  // find the beats again, now with the AI
+                            beatModelReady = BeatModel.isReady(this@MainActivity)
+                            status = "AI beat finder ready: beats and bars are now found by the AI"
+                        } catch (e: Throwable) {
+                            status = "Download failed: ${e.message}"
+                        } finally {
+                            beatDownloading = false
+                        }
+                    }
+                }) { Text("Get the AI beat finder (83 MB, once)") }
+            }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Switch(checked = keyOn, onCheckedChange = { keyOn = it })
@@ -935,7 +997,7 @@ class MainActivity : ComponentActivity() {
                 scope.launch {
                     try {
                         val t = if (tempoSound === s && tempo != null) tempo!! else
-                            withContext(Dispatchers.Default) { Tempo(NativeAudio.detectTempo(s.samples, s.sampleRate)) }
+                            findTempo(s)
                         val k = if (keySound === s) musicKey else null
                         val found = withContext(Dispatchers.Default) {
                             parseParts(NativeAudio.detectSongParts(s.samples, s.sampleRate, t.raw))
@@ -991,7 +1053,9 @@ class MainActivity : ComponentActivity() {
                 scope.launch {
                     try {
                         val g = withContext(Dispatchers.Default) {
-                            val t = Tempo(NativeAudio.detectTempo(drums.samples, drums.sampleRate))
+                            // Same timeline as the sound on screen: reuse its beats.
+                            val t = if (tempoSound === s && drums.samples.size == s.samples.size && tempo != null) tempo!!
+                                else findTempo(drums)
                             Groove(NativeAudio.detectGroove(drums.samples, drums.sampleRate, amount, t.raw), if (t.found) t.bpm else 120f, drums.name)
                         }
                         groove = g
