@@ -7,7 +7,9 @@
 
 #include "Analyzer.h"
 #include "AudioEngine.h"
+#include "DrumExport.h"
 #include "DrumKit.h"
+#include "Resampler.h"
 #include "StemSeparator.h"
 
 namespace {
@@ -165,7 +167,7 @@ Java_com_frequncer_app_NativeAudio_buildDrumKit(JNIEnv* env, jobject, jfloatArra
         kit = buildDrumKit(ptr, static_cast<size_t>(n), sampleRate, sensitivity);
         env->ReleaseFloatArrayElements(data, ptr, JNI_ABORT);
     }
-    jobjectArray result = env->NewObjectArray(kDrumCount + 1, env->FindClass("[F"), nullptr);
+    jobjectArray result = env->NewObjectArray(kDrumCount + 2, env->FindClass("java/lang/Object"), nullptr);
     if (!result) return nullptr;
     std::vector<float> hits(2 * kDrumCount);
     for (int i = 0; i < kDrumCount; ++i) {
@@ -174,7 +176,107 @@ Java_com_frequncer_app_NativeAudio_buildDrumKit(JNIEnv* env, jobject, jfloatArra
         hits[kDrumCount + i] = static_cast<float>(kit.found[i]);
     }
     env->SetObjectArrayElement(result, kDrumCount, toJava(env, hits));
+    std::vector<jint> marks;
+    marks.reserve(kit.allHits.size() * 3);
+    for (const DrumHit& h : kit.allHits) {
+        marks.push_back(static_cast<jint>(h.start));
+        marks.push_back(static_cast<jint>(h.end));
+        marks.push_back(h.drum);
+    }
+    jintArray markArray = env->NewIntArray(static_cast<jsize>(marks.size()));
+    if (markArray) env->SetIntArrayRegion(markArray, 0, static_cast<jsize>(marks.size()), marks.data());
+    env->SetObjectArrayElement(result, kDrumCount + 1, markArray);
     return result;
+}
+
+// One hit cut out of a drum track and cleaned up like a kit drum (drum -1 = unknown).
+JNIEXPORT jfloatArray JNICALL
+Java_com_frequncer_app_NativeAudio_cleanHit(JNIEnv* env, jobject, jfloatArray data, jint sampleRate, jint start,
+                                           jint end, jint drum) {
+    const jsize n = env->GetArrayLength(data);
+    start = std::clamp<jint>(start, 0, n);
+    end = std::clamp<jint>(end, start, n);
+    std::vector<float> hit(static_cast<size_t>(end - start));
+    if (!hit.empty()) env->GetFloatArrayRegion(data, start, end - start, hit.data());
+    cleanUpDrum(hit, sampleRate, drum >= 0 && drum < kDrumCount ? static_cast<Drum>(drum) : Drum::Kick);
+    return toJava(env, hit);
+}
+
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_seqSetStep(JNIEnv*, jobject, jint row, jint step, jboolean on) {
+    if (!engine) engine = std::make_unique<AudioEngine>();
+    engine->sequencer().setStep(row, step, on == JNI_TRUE);
+}
+
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_seqSetBpm(JNIEnv*, jobject, jfloat bpm) {
+    if (!engine) engine = std::make_unique<AudioEngine>();
+    engine->sequencer().setBpm(bpm);
+}
+
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_seqPlay(JNIEnv*, jobject) {
+    if (engine) engine->sequencer().play();
+}
+
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_seqStop(JNIEnv*, jobject) {
+    if (engine) engine->sequencer().stop();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_frequncer_app_NativeAudio_seqCurrentStep(JNIEnv*, jobject) {
+    return engine ? engine->sequencer().currentStep() : -1;
+}
+
+namespace {
+jbyteArray toJavaBytes(JNIEnv* env, const std::vector<uint8_t>& v) {
+    jbyteArray a = env->NewByteArray(static_cast<jsize>(v.size()));
+    if (a && !v.empty())
+        env->SetByteArrayRegion(a, 0, static_cast<jsize>(v.size()), reinterpret_cast<const jbyte*>(v.data()));
+    return a;
+}
+std::array<uint32_t, kExportRows> rowsFrom(JNIEnv* env, jintArray rows) {
+    std::array<uint32_t, kExportRows> r{};
+    const jsize n = std::min<jsize>(env->GetArrayLength(rows), kExportRows);
+    std::vector<jint> tmp(static_cast<size_t>(n));
+    if (n > 0) env->GetIntArrayRegion(rows, 0, n, tmp.data());
+    for (jsize i = 0; i < n; ++i) r[i] = static_cast<uint32_t>(tmp[i]);
+    return r;
+}
+}  // namespace
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_frequncer_app_NativeAudio_encodeWav(JNIEnv* env, jobject, jfloatArray data, jint sampleRate) {
+    const jsize n = env->GetArrayLength(data);
+    std::vector<float> s(static_cast<size_t>(n));
+    if (n > 0) env->GetFloatArrayRegion(data, 0, n, s.data());
+    return toJavaBytes(env, encodeWav16(s.data(), s.size(), sampleRate));
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_frequncer_app_NativeAudio_drumMidi(JNIEnv* env, jobject, jintArray rows, jint bars, jfloat bpm) {
+    return toJavaBytes(env, makeDrumMidi(rowsFrom(env, rows), 16, bars, bpm));
+}
+
+// Renders the pattern with the given sounds (each at its own rate) as a loop at outRate.
+JNIEXPORT jfloatArray JNICALL
+Java_com_frequncer_app_NativeAudio_renderDrumLoop(JNIEnv* env, jobject, jobjectArray sounds, jintArray rates,
+                                                 jintArray rows, jint bars, jfloat bpm, jint outRate) {
+    std::array<std::vector<float>, kExportRows> res;
+    const jsize count = std::min<jsize>(env->GetArrayLength(sounds), kExportRows);
+    std::vector<jint> r(static_cast<size_t>(env->GetArrayLength(rates)));
+    if (!r.empty()) env->GetIntArrayRegion(rates, 0, static_cast<jsize>(r.size()), r.data());
+    for (jsize i = 0; i < count && static_cast<size_t>(i) < r.size(); ++i) {
+        auto arr = static_cast<jfloatArray>(env->GetObjectArrayElement(sounds, i));
+        if (!arr) continue;
+        const jsize n = env->GetArrayLength(arr);
+        std::vector<float> s(static_cast<size_t>(n));
+        if (n > 0) env->GetFloatArrayRegion(arr, 0, n, s.data());
+        env->DeleteLocalRef(arr);
+        res[i] = resampleLinear(s.data(), s.size(), r[i], outRate);
+    }
+    return toJava(env, renderDrumLoop(res, rowsFrom(env, rows), 16, bars, bpm, outRate));
 }
 
 }  // extern "C"

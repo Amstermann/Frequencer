@@ -32,10 +32,31 @@ object NativeAudio {
 
     /**
      * Rebuilds each drum of a drum track from all its hits. Slow: call off the main thread.
-     * Returns 6 arrays: kick, snare, hi-hat, crash, tom (empty = not found), then 10 hit counts:
-     * 5 used (combined into each sound), then 5 found (hits that sounded like that drum).
+     * Returns 7 items: FloatArray sounds for kick, snare, hi-hat, crash, tom (empty = not found);
+     * a FloatArray of 10 hit counts (5 used in each sound, then 5 found per drum); and an
+     * IntArray of every hit in time order, 3 ints each: start, end (sample indices), drum (-1 = none).
      */
-    external fun buildDrumKit(samples: FloatArray, sampleRate: Int, sensitivity: Float): Array<FloatArray>
+    external fun buildDrumKit(samples: FloatArray, sampleRate: Int, sensitivity: Float): Array<Any>
+
+    /** One hit cut from [samples] (sample indices) and cleaned up like a kit drum (drum -1 = unknown). */
+    external fun cleanHit(samples: FloatArray, sampleRate: Int, start: Int, end: Int, drum: Int): FloatArray
+
+    /** Drum machine: rows 0..4 = kick, snare, hi-hat, crash, tom; 16 steps of 16th notes. */
+    external fun seqSetStep(row: Int, step: Int, on: Boolean)
+    external fun seqSetBpm(bpm: Float)
+    external fun seqPlay()
+    external fun seqStop()
+    /** Step being heard now, or -1 when stopped. */
+    external fun seqCurrentStep(): Int
+
+    /** Mono 16-bit WAV file bytes. */
+    external fun encodeWav(samples: FloatArray, sampleRate: Int): ByteArray
+
+    /** MIDI file of the pattern ([rows] = one 16-bit step mask per drum), repeated [bars] times. */
+    external fun drumMidi(rows: IntArray, bars: Int, bpm: Float): ByteArray
+
+    /** The pattern played with [sounds] (each at its rate in [rates]) as a seamless loop at [outRate]. */
+    external fun renderDrumLoop(sounds: Array<FloatArray>, rates: IntArray, rows: IntArray, bars: Int, bpm: Float, outRate: Int): FloatArray
 
     /** Splits a mono sound into [drums, bass, other]. Slow: call off the main thread. */
     external fun separateStems(samples: FloatArray, sampleRate: Int): Array<FloatArray>

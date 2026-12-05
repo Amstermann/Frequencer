@@ -8,6 +8,7 @@
 
 #include "SamplePlayer.h"
 #include "SineOscillator.h"
+#include "StepSequencer.h"
 
 // Owns the low-latency Oboe output stream. Plays a test tone, one loaded sample
 // and a bank of one-shot pads.
@@ -28,12 +29,17 @@ public:
     float samplePosition() const { return player_.position(); }
     void setSampleCue(float frac) { player_.setCue(frac); }
 
-    // Pads: one-shot sounds (the drum kit) that play over everything else.
-    static constexpr int kPadCount = 5;
+    // Pads: one-shot sounds that play over everything else. 0..4 are the drum kit
+    // (kick, snare, hi-hat, crash, tom, also played by the sequencer); 5 is for previews.
+    static constexpr int kPadCount = 6;
+    static constexpr int kPreviewPad = 5;
     void loadPad(int pad, const float* data, size_t numFrames, int sampleRate);
     void triggerPad(int pad) {
         if (pad >= 0 && pad < kPadCount) pads_[pad].play();
     }
+
+    // Drum machine: plays the kit pads from a 16-step pattern.
+    StepSequencer& sequencer() { return seq_; }
 
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream* stream,
                                           void* audioData,
@@ -49,6 +55,7 @@ private:
 
     SineOscillator osc_;
     SamplePlayer player_;
+    StepSequencer seq_;
     // Original sample, kept so it can be converted again if the stream's rate changes.
     std::vector<float> sourceSample_;
     int sourceRate_ = 0;

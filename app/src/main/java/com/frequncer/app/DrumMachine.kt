@@ -1,0 +1,312 @@
+package com.frequncer.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Pad used to preview a sound (hit squares, my sounds) without touching the kit. */
+const val PREVIEW_PAD = 5
+
+/** Plays a sound once on the preview pad. */
+fun preview(samples: FloatArray, sampleRate: Int) {
+    if (samples.isEmpty()) return
+    NativeAudio.loadPad(PREVIEW_PAD, samples, sampleRate)
+    NativeAudio.triggerPad(PREVIEW_PAD)
+}
+
+/**
+ * The drum machine: a kit of five sounds (pads 0..4) and a 16-step pattern the engine plays.
+ * State lives here (not in a composable) so it survives switching screens.
+ */
+class DrumMachine(private val library: SoundLibrary) {
+    val types = DrumType.entries
+    var kit by mutableStateOf<List<KitSound?>>(List(types.size) { null })
+        private set
+    /** One 16-bit step mask per drum row. */
+    var rows by mutableStateOf(List(types.size) { 0 })
+        private set
+    var bpm by mutableFloatStateOf(120f)
+        private set
+    var playing by mutableStateOf(false)
+        private set
+    var savedKits by mutableStateOf<List<SavedKit>>(emptyList())
+        private set
+
+    init {
+        // A basic beat so Play makes sense straight away: kick 1 and 3, snare 2 and 4, 8th hats.
+        setPattern(listOf(0x0101, 0x1010, 0x5555, 0, 0))
+        NativeAudio.seqSetBpm(bpm)
+        refreshKits()
+    }
+
+    fun refreshKits() {
+        savedKits = library.kits()
+    }
+
+    fun setSound(i: Int, sound: KitSound?) {
+        kit = kit.toMutableList().also { it[i] = sound }
+        NativeAudio.loadPad(i, sound?.samples ?: FloatArray(0), sound?.sampleRate ?: 44100)
+    }
+
+    fun hit(i: Int) = NativeAudio.triggerPad(i)
+
+    fun isOn(row: Int, step: Int) = (rows[row] shr step) and 1 == 1
+
+    fun toggle(row: Int, step: Int) {
+        val on = !isOn(row, step)
+        rows = rows.toMutableList().also { it[row] = if (on) it[row] or (1 shl step) else it[row] and (1 shl step).inv() }
+        NativeAudio.seqSetStep(row, step, on)
+    }
+
+    fun setPattern(masks: List<Int>) {
+        rows = masks.take(types.size).let { it + List(types.size - it.size) { 0 } }
+        for (r in types.indices) for (s in 0 until 16) NativeAudio.seqSetStep(r, s, (rows[r] shr s) and 1 == 1)
+    }
+
+    fun clearPattern() = setPattern(List(types.size) { 0 })
+
+    fun changeBpm(value: Float) {
+        bpm = value
+        NativeAudio.seqSetBpm(value)
+    }
+
+    fun togglePlay() {
+        if (playing) NativeAudio.seqStop() else NativeAudio.seqPlay()
+        playing = !playing
+    }
+
+    fun stop() {
+        NativeAudio.seqStop()
+        playing = false
+    }
+
+    /** Picks a random sound for every drum from its my-sounds folder. Returns the empty folders. */
+    fun randomKit(): List<DrumType> {
+        val empty = mutableListOf<DrumType>()
+        types.forEachIndexed { i, type ->
+            val files = library.sounds(type)
+            if (files.isEmpty()) empty += type else setSound(i, library.load(files.random()))
+        }
+        return empty
+    }
+
+    fun saveKit(): SavedKit {
+        val saved = library.saveKit(kit, rows.toIntArray(), bpm)
+        // Sounds that were only in memory are files now: remember that.
+        kit = kit.mapIndexed { i, s ->
+            val f = saved.sounds[i]
+            if (s != null && s.file == null && f != null) KitSound(f.nameWithoutExtension, s.samples, s.sampleRate, f) else s
+        }
+        refreshKits()
+        return saved
+    }
+
+    /** Loads a saved kit: its sounds, pattern and tempo. Returns sounds whose files are gone. */
+    fun loadKit(saved: SavedKit): Int {
+        var missing = 0
+        saved.sounds.forEachIndexed { i, f ->
+            if (f == null) setSound(i, null)
+            else if (f.exists()) setSound(i, library.load(f))
+            else { setSound(i, null); missing++ }
+        }
+        setPattern(saved.rows.toList())
+        changeBpm(saved.bpm)
+        return missing
+    }
+
+    private fun stamp() = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+
+    fun exportMidi(bars: Int): String {
+        val bytes = NativeAudio.drumMidi(rows.toIntArray(), bars, bpm)
+        return library.export("Frequncer ${bpm.toInt()}bpm ${bars}bar ${stamp()}.mid", "audio/midi", bytes)
+    }
+
+    fun exportAudio(bars: Int): String {
+        val sounds = Array(types.size) { kit[it]?.samples ?: FloatArray(0) }
+        val rates = IntArray(types.size) { kit[it]?.sampleRate ?: 44100 }
+        val loop = NativeAudio.renderDrumLoop(sounds, rates, rows.toIntArray(), bars, bpm, 44100)
+        val bytes = NativeAudio.encodeWav(loop, 44100)
+        return library.export("Frequncer ${bpm.toInt()}bpm ${bars}bar ${stamp()}.wav", "audio/wav", bytes)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun DrumMachineScreen(dm: DrumMachine, onStatus: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var step by remember { mutableIntStateOf(-1) }
+    var bars by remember { mutableIntStateOf(1) }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(dm.playing) {
+        while (dm.playing) {
+            withFrameNanos { }
+            step = NativeAudio.seqCurrentStep()
+        }
+        step = -1
+    }
+
+    fun work(label: String, block: () -> String) {
+        busy = true
+        onStatus("$label...")
+        scope.launch {
+            val msg = try {
+                withContext(Dispatchers.IO) { block() }
+            } catch (e: Throwable) {
+                "$label failed: ${e.message}"
+            }
+            onStatus(msg)
+            busy = false
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Kit", style = MaterialTheme.typography.titleSmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            dm.types.forEachIndexed { i, type ->
+                val sound = dm.kit[i]
+                Box(
+                    Modifier
+                        .size(width = 64.dp, height = 56.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (sound != null) Color(type.color).copy(alpha = 0.45f) else Color(0xFF2A2D33))
+                        .pointerInput(sound) { detectTapGestures(onPress = { if (sound != null) dm.hit(i) }) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(type.label, fontSize = 13.sp, color = Color.White)
+                        Text(
+                            sound?.name ?: "empty",
+                            fontSize = 10.sp,
+                            color = Color.LightGray,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 2.dp),
+                        )
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = {
+                work("Picking a random kit") {
+                    val empty = dm.randomKit()
+                    if (empty.size == dm.types.size) "My sounds is empty: add hits first (Sound screen)"
+                    else if (empty.isEmpty()) "Random kit loaded"
+                    else "Random kit loaded (no saved ${empty.joinToString { it.label }} yet)"
+                }
+            }, enabled = !busy) { Text("Random kit") }
+            OutlinedButton(onClick = {
+                work("Saving kit") { "Saved as ${dm.saveKit().name}" }
+            }, enabled = !busy && dm.kit.any { it != null }) { Text("Save kit") }
+        }
+        if (dm.savedKits.isNotEmpty()) {
+            Text("Saved kits (tap to load)", style = MaterialTheme.typography.bodySmall)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                dm.savedKits.forEach { k ->
+                    AssistChip(
+                        onClick = {
+                            work("Loading ${k.name}") {
+                                val missing = dm.loadKit(k)
+                                if (missing == 0) "${k.name} loaded" else "${k.name} loaded ($missing sounds were deleted)"
+                            }
+                        },
+                        label = { Text(k.name) },
+                        enabled = !busy,
+                    )
+                }
+            }
+        }
+
+        // Pattern: one row per drum, 16 steps; beats shaded in fours, the playing step lit.
+        Text("Pattern", style = MaterialTheme.typography.titleSmall)
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            dm.types.forEachIndexed { row, type ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(type.label, fontSize = 11.sp, modifier = Modifier.width(44.dp), maxLines = 1)
+                    for (s in 0 until 16) {
+                        val on = dm.isOn(row, s)
+                        val base = if ((s / 4) % 2 == 0) Color(0xFF30353C) else Color(0xFF262A30)
+                        Box(
+                            Modifier
+                                .padding(end = if (s % 4 == 3) 3.dp else 1.dp)
+                                .size(width = 17.dp, height = 26.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(if (on) Color(type.color) else base)
+                                .then(if (s == step) Modifier.border(2.dp, Color.White, RoundedCornerShape(3.dp)) else Modifier)
+                                .clickable { dm.toggle(row, s) },
+                        )
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Button(onClick = { dm.togglePlay() }) { Text(if (dm.playing) "Stop" else "Play") }
+            OutlinedButton(onClick = { dm.clearPattern() }) { Text("Clear") }
+            Text("${dm.bpm.toInt()} BPM")
+        }
+        Slider(value = dm.bpm, onValueChange = { dm.changeBpm(it.toInt().toFloat()) }, valueRange = 60f..200f)
+
+        Text("Export loop", style = MaterialTheme.typography.titleSmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Bars:")
+            listOf(1, 2, 4).forEach { b ->
+                FilterChip(selected = bars == b, onClick = { bars = b }, label = { Text("$b") })
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { work("Exporting MIDI") { "MIDI saved to ${dm.exportMidi(bars)}" } }, enabled = !busy) {
+                Text("Export MIDI")
+            }
+            Button(
+                onClick = { work("Exporting audio loop") { "Audio loop saved to ${dm.exportAudio(bars)}" } },
+                enabled = !busy && dm.kit.any { it != null },
+            ) { Text("Export audio") }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+}

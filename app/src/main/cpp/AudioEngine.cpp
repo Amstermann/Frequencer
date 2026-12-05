@@ -89,7 +89,20 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream,
     const int channels = stream->getChannelCount();
     osc_.render(out, numFrames, channels);  // writes the buffer
     player_.render(out, numFrames, channels);  // adds to it
-    for (auto& pad : pads_) pad.render(out, numFrames, channels);
+    // Pads, split at every step the sequencer starts in this buffer so each hit is
+    // sample-accurate: render up to the step, trigger its pads, carry on.
+    int done = 0;
+    auto renderPads = [&](int upTo) {
+        if (upTo <= done) return;
+        for (auto& pad : pads_) pad.render(out + done * channels, upTo - done, channels);
+        done = upTo;
+    };
+    seq_.process(numFrames, stream->getSampleRate(), [&](int at, int step) {
+        renderPads(at);
+        for (int row = 0; row < StepSequencer::kRows; ++row)
+            if (seq_.step(row, step)) pads_[row].play();
+    });
+    renderPads(numFrames);
     for (int i = 0; i < numFrames * channels; ++i) out[i] = std::clamp(out[i], -1.0f, 1.0f);
     return oboe::DataCallbackResult::Continue;
 }

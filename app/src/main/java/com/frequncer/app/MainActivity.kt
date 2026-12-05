@@ -31,12 +31,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -89,6 +92,14 @@ class MainActivity : ComponentActivity() {
     private var drumHits by mutableStateOf<List<Int>>(emptyList())
     // Hits that sounded like each drum (drumHits of them matched well enough to be combined).
     private var drumFound by mutableStateOf<List<Int>>(emptyList())
+    // Every hit of the drums stem the kit was made from, for the hit squares.
+    private var hitMarks by mutableStateOf<List<HitMark>>(emptyList())
+    private var hitSource by mutableStateOf<Sound?>(null)
+
+    private val library by lazy { SoundLibrary(this) }
+    private val drumMachine by lazy { DrumMachine(library) }
+    // 0 = Sound, 1 = My sounds, 2 = Drum machine.
+    private var tab by mutableIntStateOf(0)
     private var buildingKit by mutableStateOf(false)
 
     private val builtInSounds: List<String> by lazy {
@@ -99,7 +110,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
-                Surface(modifier = Modifier.fillMaxSize()) { Screen() }
+                Surface(modifier = Modifier.fillMaxSize()) { Tabs() }
             }
         }
     }
@@ -114,6 +125,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         if (recording) finishRecording()
         // Release the audio device when the app is not visible.
+        drumMachine.stop()
         NativeAudio.stop()
         super.onStop()
     }
@@ -130,6 +142,8 @@ class MainActivity : ComponentActivity() {
             stems = emptyList()
             drumHits = emptyList()
             drumFound = emptyList()
+            hitMarks = emptyList()
+            hitSource = null
         }
         NativeAudio.stopSample()
         NativeAudio.loadSample(s.samples, s.sampleRate)
@@ -206,6 +220,28 @@ class MainActivity : ComponentActivity() {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: uri.lastPathSegment ?: "Sound"
+
+    @Composable
+    private fun Tabs() {
+        Column(Modifier.fillMaxSize()) {
+            TabRow(selectedTabIndex = tab) {
+                listOf("Sound", "My sounds", "Drum machine").forEachIndexed { i, label ->
+                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text(label) })
+                }
+            }
+            when (tab) {
+                0 -> Screen()
+                else -> Column(
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
+                    if (tab == 1) MySoundsScreen(library, drumMachine) { status = it }
+                    else DrumMachineScreen(drumMachine) { status = it }
+                }
+            }
+        }
+    }
 
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
@@ -407,10 +443,17 @@ class MainActivity : ComponentActivity() {
                                 val kit = withContext(Dispatchers.Default) {
                                     NativeAudio.buildDrumKit(drums.samples, drums.sampleRate, amount)
                                 }
+                                // The rebuilt drums become the drum machine's kit (pads 0..4).
                                 for (i in DRUM_NAMES.indices) {
-                                    if (kit[i].isNotEmpty()) NativeAudio.loadPad(i, kit[i], drums.sampleRate)
+                                    val sound = kit[i] as FloatArray
+                                    drumMachine.setSound(
+                                        i,
+                                        if (sound.isEmpty()) null else KitSound("${DRUM_NAMES[i]} (song)", sound, drums.sampleRate),
+                                    )
                                 }
-                                val counts = kit[DRUM_NAMES.size].map { it.toInt() }
+                                val counts = (kit[DRUM_NAMES.size] as FloatArray).map { it.toInt() }
+                                hitMarks = parseHitMarks(kit[DRUM_NAMES.size + 1] as IntArray)
+                                hitSource = drums
                                 drumHits = counts.take(DRUM_NAMES.size)
                                 drumFound = counts.drop(DRUM_NAMES.size)
                                 status = if (drumHits.all { it == 0 }) "No drum hits found in the drums stem" else
@@ -428,6 +471,10 @@ class MainActivity : ComponentActivity() {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         DRUM_NAMES.forEachIndexed { i, name -> DrumPad(name, drumHits[i], drumFound.getOrElse(i) { 0 }, i) }
                     }
+                }
+                val source = hitSource
+                if (hitMarks.isNotEmpty() && source != null) {
+                    HitGrid(hitMarks, source, library) { status = it }
                 }
 
                 // Analyse: chop between the locators and sort each chop by sound type.

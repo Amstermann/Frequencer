@@ -32,6 +32,16 @@ object AudioDecoder {
         }
     }
 
+    fun decodeFile(file: java.io.File): Sound {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(file.absolutePath)
+            return decode(extractor, file.nameWithoutExtension)
+        } finally {
+            extractor.release()
+        }
+    }
+
     fun decodeAsset(context: Context, path: String): Sound {
         val extractor = MediaExtractor()
         try {

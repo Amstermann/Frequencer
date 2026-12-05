@@ -1,0 +1,129 @@
+package com.frequncer.app
+
+import android.content.ContentValues
+import android.content.Context
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+/** The drum types of the kit, in pad / sequencer row order. [folder] is where saved sounds go. */
+enum class DrumType(val label: String, val folder: String, val color: Long) {
+    KICK("Kick", "Kick", 0xFFE5534B),
+    SNARE("Snare", "Snare", 0xFFF0A13C),
+    HIHAT("Hi-hat", "HiHat", 0xFFE6D84A),
+    CRASH("Crash", "Crash", 0xFF56C2D6),
+    TOM("Tom", "Tom", 0xFFB07CE8),
+}
+
+/** A sound in the kit: samples to play, and the file it came from (null = not saved yet). */
+class KitSound(val name: String, val samples: FloatArray, val sampleRate: Int, val file: File? = null)
+
+/** A saved kit: one sound file per drum (null = empty), with the pattern and tempo it was saved with. */
+class SavedKit(val file: File, val name: String, val sounds: List<File?>, val rows: IntArray, val bpm: Float)
+
+/**
+ * "My sounds": hits the user picked, saved as WAV files in one folder per drum type, and
+ * saved kits. Everything lives in the app's own storage (no permissions needed).
+ * Exports (MIDI and audio loops) go to Music/Frequncer, where other apps can find them.
+ */
+class SoundLibrary(private val context: Context) {
+    private val root = File(context.getExternalFilesDir(null) ?: context.filesDir, "Sounds")
+    private val kitsDir = File(context.filesDir, "kits")
+
+    fun folder(type: DrumType) = File(root, type.folder).apply { mkdirs() }
+
+    fun sounds(type: DrumType): List<File> =
+        folder(type).listFiles { f -> f.extension.equals("wav", true) }.orEmpty().sortedBy { it.name }
+
+    /** Saves [samples] as the next "Kick 7.wav" (etc.) in that drum's folder. */
+    fun save(type: DrumType, samples: FloatArray, sampleRate: Int): File {
+        val dir = folder(type)
+        var n = sounds(type).size + 1
+        var file: File
+        do {
+            file = File(dir, "${type.label} $n.wav")
+            n++
+        } while (file.exists())
+        file.writeBytes(NativeAudio.encodeWav(samples, sampleRate))
+        return file
+    }
+
+    fun load(file: File): KitSound {
+        val s = AudioDecoder.decodeFile(file)
+        return KitSound(file.nameWithoutExtension, s.samples, s.sampleRate, file)
+    }
+
+    fun delete(file: File) = file.delete()
+
+    // ---- Kits ----
+
+    fun kits(): List<SavedKit> =
+        kitsDir.listFiles { f -> f.extension == "json" }.orEmpty().sortedBy { it.name }.mapNotNull { f ->
+            runCatching {
+                val o = JSONObject(f.readText())
+                val paths = o.getJSONArray("sounds")
+                val rows = o.getJSONArray("rows")
+                SavedKit(
+                    f,
+                    o.getString("name"),
+                    List(DrumType.entries.size) { i ->
+                        paths.optString(i, "").takeIf { it.isNotEmpty() }?.let { File(it) }
+                    },
+                    IntArray(DrumType.entries.size) { i -> rows.optInt(i, 0) },
+                    o.optDouble("bpm", 120.0).toFloat(),
+                )
+            }.getOrNull()
+        }
+
+    /** Saves the kit as "Kit N". Sounds that aren't files yet are saved to my sounds first. */
+    fun saveKit(kit: List<KitSound?>, rows: IntArray, bpm: Float): SavedKit {
+        kitsDir.mkdirs()
+        val files = kit.mapIndexed { i, s ->
+            s?.let { it.file ?: save(DrumType.entries[i], it.samples, it.sampleRate) }
+        }
+        var n = kits().size + 1
+        var file: File
+        do {
+            file = File(kitsDir, "kit_%03d.json".format(n))
+            n++
+        } while (file.exists())
+        val name = "Kit ${n - 1}"
+        val o = JSONObject()
+            .put("name", name)
+            .put("sounds", JSONArray(files.map { it?.absolutePath ?: "" }))
+            .put("rows", JSONArray(rows.toList()))
+            .put("bpm", bpm.toDouble())
+        file.writeText(o.toString())
+        return SavedKit(file, name, files, rows, bpm)
+    }
+
+    // ---- Exports ----
+
+    /** Writes [bytes] to Music/Frequncer/[fileName] and returns where it went, for the user. */
+    fun export(fileName: String, mime: String, bytes: ByteArray): String {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val resolver = context.contentResolver
+            fun write(collection: android.net.Uri, dir: String): String? {
+                val values = ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                    put(MediaStore.MediaColumns.MIME_TYPE, mime)
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "$dir/Frequncer")
+                }
+                val uri = runCatching { resolver.insert(collection, values) }.getOrNull() ?: return null
+                resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return null
+                return "$dir/Frequncer/$fileName"
+            }
+            // Music/Frequncer; if the phone won't take this file type there, Download/Frequncer.
+            return write(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, Environment.DIRECTORY_MUSIC)
+                ?: write(MediaStore.Downloads.EXTERNAL_CONTENT_URI, Environment.DIRECTORY_DOWNLOADS)
+                ?: throw IllegalStateException("Could not save $fileName")
+        }
+        // Android 9 and older: the app's own Music folder (no storage permission needed).
+        val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "Frequncer").apply { mkdirs() }
+        File(dir, fileName).writeBytes(bytes)
+        return "${dir.absolutePath}/$fileName"
+    }
+}

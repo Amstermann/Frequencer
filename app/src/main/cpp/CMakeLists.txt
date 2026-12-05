@@ -8,6 +8,7 @@ find_package(oboe REQUIRED CONFIG)
 
 add_library(frequncer SHARED
     Analyzer.cpp
+    DrumExport.cpp
     DrumKit.cpp
     AudioEngine.cpp
     StemSeparator.cpp

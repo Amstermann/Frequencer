@@ -779,6 +779,9 @@ DrumKit buildDrumKit(const float* samples, size_t numSamples, int sampleRate, fl
         }
     }
 
+    for (size_t i = 0; i < n; ++i) kit.allHits.push_back({hits[i].chop->start, hits[i].chop->end, hits[i].label});
+    std::sort(kit.allHits.begin(), kit.allHits.end(), [](const DrumHit& x, const DrumHit& y) { return x.start < y.start; });
+
     for (int d = 0; d < kDrumCount; ++d) {
         if (first[d].sound.empty()) continue;
         cleanUpDrum(first[d].sound, sampleRate, static_cast<Drum>(d));

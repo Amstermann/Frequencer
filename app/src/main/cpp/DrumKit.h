@@ -16,7 +16,15 @@
 enum class Drum : int { Kick = 0, Snare = 1, HiHat = 2, Crash = 3, Tom = 4 };
 constexpr int kDrumCount = 5;
 
+// One hit in the drum track, and which drum it was grouped with (-1 = none of them).
+struct DrumHit {
+    size_t start = 0;
+    size_t end = 0;
+    int drum = -1;
+};
+
 struct DrumKit {
+    std::vector<DrumHit> allHits;                       // every hit, in time order
     std::array<std::vector<float>, kDrumCount> sounds;  // empty when that drum wasn't found
     std::array<int, kDrumCount> hits{};                 // how many hits were combined
     std::array<int, kDrumCount> found{};                // how many hits sounded like this drum
