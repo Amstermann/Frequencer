@@ -138,13 +138,12 @@ fun PartsScreen(lib: PartsLibrary, onOpen: (SavedPart) -> Unit, onStatus: (Strin
     var version by remember { mutableIntStateOf(0) }
     val parts = remember(version) { lib.all() }
     var labelFilter by remember { mutableStateOf<PartLabel?>(null) }
-    var minStars by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            "Song parts found with \"Find song parts\" on the Sound screen. Tap the stars to rate them.",
+            "Song parts found with \"Find song parts\" above. Tap one to hear it.",
             style = MaterialTheme.typography.bodySmall,
         )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -158,17 +157,9 @@ fun PartsScreen(lib: PartsLibrary, onOpen: (SavedPart) -> Unit, onStatus: (Strin
                 )
             }
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(0, 1, 2, 3, 4, 5).forEach { s ->
-                FilterChip(
-                    selected = minStars == s,
-                    onClick = { minStars = s },
-                    label = { Text(if (s == 0) "Any rating" else "★".repeat(s) + if (s < 5) "+" else "") },
-                )
-            }
-        }
-        val shown = parts.filter { (labelFilter == null || it.label == labelFilter) && it.stars >= minStars }
-            .sortedWith(compareByDescending<SavedPart> { it.stars }.thenBy { it.song }.thenBy { it.start })
+        // Stars rate sounds, not song parts: parts are listed in song order.
+        val shown = parts.filter { labelFilter == null || it.label == labelFilter }
+            .sortedWith(compareBy<SavedPart> { it.song }.thenBy { it.start })
         if (shown.isEmpty()) Text("No parts yet", color = Color.Gray, style = MaterialTheme.typography.bodySmall)
         shown.forEach { p ->
             val isSel = p.id == selected
@@ -200,22 +191,6 @@ fun PartsScreen(lib: PartsLibrary, onOpen: (SavedPart) -> Unit, onStatus: (Strin
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.LightGray,
                 )
-                Row {
-                    for (s in 1..5) {
-                        Text(
-                            if (s <= p.stars) "★" else "☆",
-                            fontSize = 26.sp,
-                            color = if (s <= p.stars) Color(0xFFFFC94A) else Color.Gray,
-                            modifier = Modifier
-                                .clickable {
-                                    // Tapping the current rating again clears it.
-                                    lib.update(p.copy(stars = if (p.stars == s) 0 else s))
-                                    version++
-                                }
-                                .padding(end = 6.dp),
-                        )
-                    }
-                }
                 if (isSel) {
                     Text("Rename to:", style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -35,11 +36,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -163,8 +162,13 @@ class MainActivity : ComponentActivity() {
             quick()
         }
     }
-    // 0 = Sound, 1 = My sounds, 2 = Drum machine.
-    private var tab by mutableIntStateOf(0)
+    // The page picked in the side rail.
+    private var page by mutableStateOf(Page.SOUND)
+    // Colour scheme (one of SCHEMES) and light or dark, kept between visits.
+    private lateinit var themePrefs: ThemePrefs
+    private var schemeIndex by mutableIntStateOf(0)
+    private var darkMode by mutableStateOf(true)
+    private var pickingScheme by mutableStateOf(false)
     private var buildingKit by mutableStateOf(false)
 
     private val builtInSounds: List<String> by lazy {
@@ -175,12 +179,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         CrashReport.install(this)
         crashReport = runCatching { CrashReport.takeLastReport(this) }.getOrNull()
+        themePrefs = ThemePrefs(this)
+        schemeIndex = themePrefs.scheme
+        darkMode = themePrefs.dark
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
-                // Keep clear of the status bar, camera cut-out and Android's navigation buttons
-                // (apps are drawn edge to edge on Android 15+).
-                Surface(modifier = Modifier.fillMaxSize()) {
-                    Box(Modifier.fillMaxSize().safeDrawingPadding()) { Tabs() }
+            val (colors, appCols) = appColors(SCHEMES[schemeIndex], darkMode)
+            CompositionLocalProvider(LocalAppColors provides appCols) {
+                MaterialTheme(colorScheme = colors) {
+                    // Keep clear of the status bar, camera cut-out and Android's navigation buttons
+                    // (apps are drawn edge to edge on Android 15+).
+                    Surface(modifier = Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxSize().safeDrawingPadding()) { Tabs() }
+                    }
                 }
             }
         }
@@ -529,67 +539,91 @@ class MainActivity : ComponentActivity() {
 
     @Composable
     private fun Tabs() {
-        Column(Modifier.fillMaxSize()) {
-            crashReport?.let { report ->
-                Column(
-                    Modifier.fillMaxWidth().background(Color(0xFF4A2326)).padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text("The app stopped last time. Please send a screenshot of this:", style = MaterialTheme.typography.titleSmall)
-                    SelectionContainer {
-                        Text(report, style = MaterialTheme.typography.bodySmall, maxLines = 30)
-                    }
-                    OutlinedButton(onClick = { crashReport = null }) { Text("Close") }
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val u = undo.undoLabel
-                val r = undo.redoLabel
-                OutlinedButton(
-                    onClick = { undo.undo()?.let { status = "Undid: $it" } },
-                    enabled = u != null,
-                    modifier = Modifier.weight(1f),
-                ) { Text(if (u != null) "Undo: $u" else "Undo", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                OutlinedButton(
-                    onClick = { undo.redo()?.let { status = "Redid: $it" } },
-                    enabled = r != null,
-                    modifier = Modifier.weight(1f),
-                ) { Text(if (r != null) "Redo: $r" else "Redo", maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            }
-            TabRow(selectedTabIndex = tab) {
-                listOf("Sound", "My sounds", "Drum machine", "Parts").forEachIndexed { i, label ->
-                    Tab(selected = tab == i, onClick = { tab = i }, text = { Text(label) })
-                }
-            }
-            when (tab) {
-                0 -> Screen()
-                else -> Column(
-                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
-                    when (tab) {
-                        1 -> MySoundsScreen(library, drumMachine) { status = it }
-                        2 -> DrumMachineScreen(drumMachine) { status = it }
-                        else -> PartsScreen(partsLibrary, onOpen = { p ->
-                            runCatching { AudioDecoder.decodeFile(p.file) }.onSuccess {
-                                useSound(Sound("${p.song} - ${p.label.label}", it.samples, it.sampleRate))
-                                tab = 0
-                            }.onFailure { status = "Could not open the part: ${it.message}" }
-                        }) { status = it }
+        Row(Modifier.fillMaxSize()) {
+            SideRail(
+                page = page,
+                onPage = { page = it },
+                undoLabel = undo.undoLabel,
+                redoLabel = undo.redoLabel,
+                onUndo = { undo.undo()?.let { status = "Undid: $it" } },
+                onRedo = { undo.redo()?.let { status = "Redid: $it" } },
+                onBulbTap = {
+                    darkMode = !darkMode
+                    themePrefs.dark = darkMode
+                },
+                onBulbHold = { pickingScheme = true },
+            )
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                crashReport?.let { report ->
+                    Column(
+                        Modifier.fillMaxWidth().background(Color(0xFF4A2326)).padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text("The app stopped last time. Please send a screenshot of this:", style = MaterialTheme.typography.titleSmall, color = Color.White)
+                        SelectionContainer {
+                            Text(report, style = MaterialTheme.typography.bodySmall, maxLines = 30, color = Color.White)
+                        }
+                        OutlinedButton(onClick = { crashReport = null }) { Text("Close", color = Color.White) }
                     }
                 }
+                when (page) {
+                    Page.SOUND, Page.CHOP, Page.STEMS, Page.KIT, Page.EXPORT -> Screen(page)
+                    else -> Column(
+                        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (status.isNotEmpty() && page != Page.HOME && page != Page.EDIT && page != Page.FX) {
+                            Text(status, style = MaterialTheme.typography.bodySmall)
+                        }
+                        when (page) {
+                            Page.HOME -> HomePage()
+                            Page.EDIT -> EditPage()
+                            Page.FX -> FxPage()
+                            Page.SOUNDS -> {
+                                Text("My sounds", style = MaterialTheme.typography.headlineSmall)
+                                MySoundsScreen(library, drumMachine) { status = it }
+                            }
+                            Page.DRUMS -> {
+                                Text("Drums", style = MaterialTheme.typography.headlineSmall)
+                                DrumMachineScreen(drumMachine) { status = it }
+                                sound?.let { s -> MusicSection(s, Page.DRUMS) {} }
+                            }
+                            else -> {
+                                Text("Parts", style = MaterialTheme.typography.headlineSmall)
+                                sound?.let { s ->
+                                    MusicSection(s, Page.PARTS) {
+                                        moveCue(-1f)
+                                        NativeAudio.playSample()
+                                    }
+                                }
+                                PartsScreen(partsLibrary, onOpen = { p ->
+                                    runCatching { AudioDecoder.decodeFile(p.file) }.onSuccess {
+                                        useSound(Sound("${p.song} - ${p.label.label}", it.samples, it.sampleRate))
+                                        page = Page.SOUND
+                                    }.onFailure { status = "Could not open the part: ${it.message}" }
+                                }) { status = it }
+                            }
+                        }
+                    }
+                }
             }
+        }
+        if (pickingScheme) {
+            SchemePicker(
+                current = schemeIndex,
+                dark = darkMode,
+                onPick = {
+                    schemeIndex = it
+                    themePrefs.scheme = it
+                },
+                onClose = { pickingScheme = false },
+            )
         }
     }
 
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
-    private fun Screen() {
+    private fun Screen(page: Page) {
         val scope = rememberCoroutineScope()
 
         fun load(label: String, block: () -> Sound) {
@@ -632,8 +666,9 @@ class MainActivity : ComponentActivity() {
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text("Frequncer", style = MaterialTheme.typography.headlineMedium)
+            Text(page.label, style = MaterialTheme.typography.headlineSmall)
 
+            if (page == Page.SOUND) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = { pickFile.launch(arrayOf("audio/*")) }, enabled = !recording) {
                     Text("Load sound")
@@ -663,10 +698,15 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            }
 
             if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
+            if (sound == null && page != Page.SOUND) {
+                Text("Load or record a sound on the Sound page first.", color = LocalAppColors.current.muted)
+            }
 
             sound?.let { s ->
+                if (page == Page.SOUND || page == Page.CHOP || page == Page.STEMS || page == Page.EXPORT) {
                 WaveformEditor(
                     samples = s.samples,
                     start = startLoc,
@@ -716,7 +756,8 @@ class MainActivity : ComponentActivity() {
                     },
                     enabled = !recording,
                 ) { Text(if (samplePlaying) "Stop" else "Play") }
-                MusicSection(s) {
+                }
+                MusicSection(s, page) {
                     moveCue(-1f)
                     NativeAudio.playSample()
                     samplePlaying = true
@@ -724,6 +765,7 @@ class MainActivity : ComponentActivity() {
 
                 // Stems: quick (signal processing: drums / bass / other) or AI (adds vocals),
                 // from the whole file or only the part between the green and red locators.
+                if (page == Page.STEMS) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Stems from:", style = MaterialTheme.typography.bodySmall)
                     FilterChip(
@@ -760,7 +802,8 @@ class MainActivity : ComponentActivity() {
                     Button(onClick = { startStems(ai = false) }, enabled = !recording && !separating) { Text("Quick stems") }
                     Button(onClick = { startStems(ai = true) }, enabled = !recording && !separating) { Text("AI stems + vocals") }
                 }
-                if (separating) {
+                }
+                if (separating && (page == Page.STEMS || page == Page.KIT)) {
                     JobProgress(aiStatus.ifEmpty { "Separating" }, stemProgress, stemsStartedAt)
                     OutlinedButton(onClick = { stopStems() }) { Text("Stop") }
                 }
@@ -773,7 +816,7 @@ class MainActivity : ComponentActivity() {
                         delay(200)
                     }
                 }
-                if (stems.isNotEmpty()) {
+                if (stems.isNotEmpty() && page == Page.STEMS) {
                     Text("Stems", style = MaterialTheme.typography.titleSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         stems.forEach { (label, stem) ->
@@ -796,6 +839,7 @@ class MainActivity : ComponentActivity() {
                 // the model is on the phone, else quick stems), cut every hit and sort it into a
                 // category. The user checks and changes the categories. 2: build one clean kick,
                 // snare, hat, crash and tom from the hits in each category.
+                if (page == Page.KIT) {
                 Text("Drum kit", style = MaterialTheme.typography.titleSmall)
                 Button(
                     onClick = {
@@ -885,7 +929,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                }
+
                 // Analyse: chop between the locators and sort each chop by sound type.
+                if (page == Page.CHOP) {
                 Text("Chop amount: ${(chopAmount * 100).toInt()}%", style = MaterialTheme.typography.titleSmall)
                 Slider(value = chopAmount, onValueChange = { chopAmount = it })
                 Button(
@@ -970,8 +1017,10 @@ class MainActivity : ComponentActivity() {
                 if (chops.isNotEmpty()) {
                     OutlinedButton(onClick = { setLocators("Reset flags", 0f, 1f) }) { Text("Reset locators") }
                 }
+                }
             }
 
+            if (page == Page.SOUND) {
             Text("Test tone", style = MaterialTheme.typography.titleSmall)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = {
@@ -992,6 +1041,7 @@ class MainActivity : ComponentActivity() {
             if (!engineReady) {
                 Text("Audio engine failed to start", color = MaterialTheme.colorScheme.error)
             }
+            }
         }
     }
 
@@ -1000,10 +1050,11 @@ class MainActivity : ComponentActivity() {
      */
     @OptIn(ExperimentalLayoutApi::class)
     @Composable
-    private fun MusicSection(s: Sound, play: () -> Unit) {
+    private fun MusicSection(s: Sound, page: Page, play: () -> Unit) {
         val scope = rememberCoroutineScope()
 
         // Loop controls.
+        if (page == Page.SOUND) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             FilterChip(selected = loopOn, onClick = {
                 loopOn = !loopOn
@@ -1043,6 +1094,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        }
+
         // Tempo and key, each with its own switch; found again for every sound or stem.
         LaunchedEffect(Unit) { beatModelReady = BeatModel.isReady(this@MainActivity) }
         LaunchedEffect(s, tempoOn, beatModelReady) {
@@ -1077,6 +1130,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        if (page == Page.SOUND) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Switch(checked = tempoOn, onCheckedChange = { tempoOn = it })
             Text(
@@ -1121,7 +1175,10 @@ class MainActivity : ComponentActivity() {
             )
         }
 
+        }
+
         // Song parts: found in the sound on screen and saved in the Parts list.
+        if (page == Page.PARTS) {
         Text("Song parts", style = MaterialTheme.typography.titleSmall)
         Button(
             onClick = {
@@ -1147,7 +1204,7 @@ class MainActivity : ComponentActivity() {
                             partsSound = s
                         }
                         status = "Found ${found.size} parts" +
-                            (if (added > 0) ", $added saved in the Parts tab (rate them with stars there)" else "")
+                            (if (added > 0) ", $added saved on the Parts page" else "")
                     } catch (e: Throwable) {
                         status = "Finding parts failed: ${e.message}"
                     } finally {
@@ -1173,7 +1230,10 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        }
+
         // Drum groove: from the Drums stem if there is one, else the sound on screen.
+        if (page == Page.DRUMS) {
         Text("Drum groove", style = MaterialTheme.typography.titleSmall)
         Button(
             onClick = {
@@ -1214,7 +1274,10 @@ class MainActivity : ComponentActivity() {
             JobProgress("Finding groove", grooveProgressValue, grooveStartedAt)
         }
 
+        }
+
         // Export menu for this sound.
+        if (page == Page.EXPORT) {
         Text("Export", style = MaterialTheme.typography.titleSmall)
         fun export(label: String, block: () -> String) {
             status = "$label..."
@@ -1264,10 +1327,11 @@ class MainActivity : ComponentActivity() {
         }
         Text(
             "Groove MIDI keeps the real timing and loudness; straight MIDI is on the 16th grid. " +
-                "Files go to Music/Frequncer. The drum machine pattern exports from the Drum machine tab.",
+                "Files go to Music/Frequncer. The drum machine pattern exports from the Drums page.",
             style = MaterialTheme.typography.bodySmall,
             color = Color.Gray,
         )
+        }
     }
 
     private fun stamp() = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
