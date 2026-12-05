@@ -32,7 +32,8 @@ object NativeAudio {
 
     /**
      * Rebuilds each drum of a drum track from all its hits. Slow: call off the main thread.
-     * Returns 6 arrays: kick, snare, hi-hat, crash, tom (empty = not found), then the hit counts.
+     * Returns 6 arrays: kick, snare, hi-hat, crash, tom (empty = not found), then 10 hit counts:
+     * 5 used (combined into each sound), then 5 found (hits that sounded like that drum).
      */
     external fun buildDrumKit(samples: FloatArray, sampleRate: Int, sensitivity: Float): Array<FloatArray>
 

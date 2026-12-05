@@ -87,6 +87,8 @@ class MainActivity : ComponentActivity() {
 
     // Drum kit rebuilt from a drum track: hit count per drum (0 = not found), in pad order.
     private var drumHits by mutableStateOf<List<Int>>(emptyList())
+    // Hits that sounded like each drum (drumHits of them matched well enough to be combined).
+    private var drumFound by mutableStateOf<List<Int>>(emptyList())
     private var buildingKit by mutableStateOf(false)
 
     private val builtInSounds: List<String> by lazy {
@@ -127,6 +129,7 @@ class MainActivity : ComponentActivity() {
         if (!keepStems) {
             stems = emptyList()
             drumHits = emptyList()
+            drumFound = emptyList()
         }
         NativeAudio.stopSample()
         NativeAudio.loadSample(s.samples, s.sampleRate)
@@ -137,6 +140,44 @@ class MainActivity : ComponentActivity() {
         NativeAudio.setSampleRange(startLoc, endLoc)
         sound = s
         status = "Loaded ${s.name} (%.1f s, %d Hz)".format(s.seconds, s.sampleRate)
+    }
+
+    /** Quick stems (signal processing): drums, bass, other. Sets [stems] if [mix] is still loaded. */
+    private suspend fun makeQuickStems(mix: Sound) {
+        separating = true
+        stemProgress = 0f
+        try {
+            val parts = withContext(Dispatchers.Default) { NativeAudio.separateStems(mix.samples, mix.sampleRate) }
+            if (stillCurrent(mix)) stems = listOf("Full mix" to mix) +
+                listOf("Drums", "Bass", "Other").mapIndexed { i, label ->
+                    label to Sound("${mix.name} - $label", parts[i], mix.sampleRate)
+                }
+        } finally {
+            separating = false
+        }
+    }
+
+    /** AI stems: drums, bass, other, vocals. Downloads the model the first time. Throws on failure. */
+    private suspend fun makeAiStems(mix: Sound) {
+        separating = true
+        stemProgress = 0f
+        try {
+            val ctx = this
+            if (!AiStems.isModelReady(ctx)) {
+                aiStatus = "Downloading AI model (166 MB, once)"
+                withContext(Dispatchers.IO) { AiStems.downloadModel(ctx) { stemProgress = it } }
+            }
+            aiStatus = "AI separating (can take a few minutes)"
+            stemProgress = 0f
+            val parts = withContext(Dispatchers.Default) { AiStems.separate(ctx, mix) { stemProgress = it } }
+            if (stillCurrent(mix)) stems = listOf("Full mix" to mix) +
+                AiStems.STEM_NAMES.mapIndexed { i, label ->
+                    label to Sound("${mix.name} - $label", parts[i], AiStems.SAMPLE_RATE)
+                }
+        } finally {
+            aiStatus = ""
+            separating = false
+        }
     }
 
     private fun moveCue(frac: Float) {
@@ -286,51 +327,22 @@ class MainActivity : ComponentActivity() {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(
                         onClick = {
-                            separating = true
-                            stemProgress = 0f
                             status = "Separating stems..."
                             scope.launch {
-                                val parts = withContext(Dispatchers.Default) {
-                                    NativeAudio.separateStems(mix.samples, mix.sampleRate)
-                                }
-                                if (stillCurrent(mix)) stems = listOf("Full mix" to mix) +
-                                    listOf("Drums", "Bass", "Other").mapIndexed { i, label ->
-                                        label to Sound("${mix.name} - $label", parts[i], mix.sampleRate)
-                                    }
+                                makeQuickStems(mix)
                                 status = "Stems ready: tap one to hear it, analyse it, or chop it"
-                                separating = false
                             }
                         },
                         enabled = !recording && !separating,
                     ) { Text("Quick stems") }
                     Button(
                         onClick = {
-                            separating = true
-                            stemProgress = 0f
                             scope.launch {
                                 try {
-                                    val ctx = this@MainActivity
-                                    if (!AiStems.isModelReady(ctx)) {
-                                        aiStatus = "Downloading AI model (166 MB, once)"
-                                        withContext(Dispatchers.IO) {
-                                            AiStems.downloadModel(ctx) { stemProgress = it }
-                                        }
-                                    }
-                                    aiStatus = "AI separating (can take a few minutes)"
-                                    stemProgress = 0f
-                                    val parts = withContext(Dispatchers.Default) {
-                                        AiStems.separate(ctx, mix) { stemProgress = it }
-                                    }
-                                    if (stillCurrent(mix)) stems = listOf("Full mix" to mix) +
-                                        AiStems.STEM_NAMES.mapIndexed { i, label ->
-                                            label to Sound("${mix.name} - $label", parts[i], AiStems.SAMPLE_RATE)
-                                        }
+                                    makeAiStems(mix)
                                     status = "AI stems ready: tap one to hear it, analyse it, or chop it"
                                 } catch (e: Throwable) {
                                     status = "AI stems failed: ${e.message}"
-                                } finally {
-                                    aiStatus = ""
-                                    separating = false
                                 }
                             }
                         },
@@ -367,44 +379,54 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Drum kit: rebuild kick, snare, hi-hat, crash and tom from every hit in the
-                // drum track (the Drums stem when there is one), then play each on its own pad.
-                val drumSource = stems.firstOrNull { it.first == "Drums" }?.second ?: s
+                // Drum kit: always from the Drums stem. Makes the stems first if needed (AI stems
+                // when the model is on the phone, else quick stems), then cuts every hit, compares
+                // them all and rebuilds one clean kick, snare, hi-hat, crash and tom.
                 Text("Drum kit", style = MaterialTheme.typography.titleSmall)
                 Button(
                     onClick = {
                         buildingKit = true
-                        status = "Building drum kit from ${drumSource.name}..."
-                        val amount = chopAmount
                         scope.launch {
-                            val kit = withContext(Dispatchers.Default) {
-                                NativeAudio.buildDrumKit(drumSource.samples, drumSource.sampleRate, amount)
-                            }
-                            for (i in DRUM_NAMES.indices) {
-                                if (kit[i].isNotEmpty()) NativeAudio.loadPad(i, kit[i], drumSource.sampleRate)
-                            }
-                            val hits = kit[DRUM_NAMES.size].map { it.toInt() }
-                            drumHits = hits
-                            status = if (hits.all { it == 0 }) "No drum hits found" else
-                                "Drum kit: " + DRUM_NAMES.indices.joinToString(", ") { i ->
-                                    if (hits[i] > 0) "${DRUM_NAMES[i]} from ${hits[i]} hits" else "no ${DRUM_NAMES[i]}"
+                            try {
+                                if (stems.none { it.first == "Drums" }) {
+                                    if (AiStems.isModelReady(this@MainActivity)) {
+                                        status = "Making AI stems first..."
+                                        makeAiStems(mix)
+                                    } else {
+                                        status = "Making stems first..."
+                                        makeQuickStems(mix)
+                                    }
                                 }
-                            buildingKit = false
+                                val drums = stems.firstOrNull { it.first == "Drums" }?.second
+                                if (drums == null) {
+                                    status = "Could not make the drums stem"
+                                    return@launch
+                                }
+                                status = "Cutting and comparing every drum hit in ${drums.name}..."
+                                val amount = chopAmount
+                                val kit = withContext(Dispatchers.Default) {
+                                    NativeAudio.buildDrumKit(drums.samples, drums.sampleRate, amount)
+                                }
+                                for (i in DRUM_NAMES.indices) {
+                                    if (kit[i].isNotEmpty()) NativeAudio.loadPad(i, kit[i], drums.sampleRate)
+                                }
+                                val counts = kit[DRUM_NAMES.size].map { it.toInt() }
+                                drumHits = counts.take(DRUM_NAMES.size)
+                                drumFound = counts.drop(DRUM_NAMES.size)
+                                status = if (drumHits.all { it == 0 }) "No drum hits found in the drums stem" else
+                                    "Drum kit ready, made from the drums stem only"
+                            } catch (e: Throwable) {
+                                status = "Drum kit failed: ${e.message}"
+                            } finally {
+                                buildingKit = false
+                            }
                         }
                     },
-                    enabled = !recording && !buildingKit,
-                ) {
-                    Text(
-                        when {
-                            buildingKit -> "Building drum kit..."
-                            drumSource !== s -> "Make drum kit (from Drums stem)"
-                            else -> "Make drum kit"
-                        },
-                    )
-                }
+                    enabled = !recording && !buildingKit && !separating,
+                ) { Text(if (buildingKit) "Building drum kit..." else "Make drum kit (from Drums stem)") }
                 if (drumHits.isNotEmpty()) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        DRUM_NAMES.forEachIndexed { i, name -> DrumPad(name, drumHits[i], i) }
+                        DRUM_NAMES.forEachIndexed { i, name -> DrumPad(name, drumHits[i], drumFound.getOrElse(i) { 0 }, i) }
                     }
                 }
 
@@ -488,22 +510,22 @@ class MainActivity : ComponentActivity() {
 
     /** A drum pad: sounds the moment it is touched. Greyed out when that drum wasn't found. */
     @Composable
-    private fun DrumPad(name: String, hits: Int, pad: Int) {
-        val found = hits > 0
+    private fun DrumPad(name: String, hits: Int, found: Int, pad: Int) {
+        val ok = hits > 0
         Box(
             modifier = Modifier
                 .size(width = 96.dp, height = 64.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(if (found) Color(0xFF3A4A66) else Color(0xFF2A2D33))
-                .pointerInput(found) {
-                    if (found) detectTapGestures(onPress = { NativeAudio.triggerPad(pad) })
+                .background(if (ok) Color(0xFF3A4A66) else Color(0xFF2A2D33))
+                .pointerInput(ok) {
+                    if (ok) detectTapGestures(onPress = { NativeAudio.triggerPad(pad) })
                 },
             contentAlignment = Alignment.Center,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(name, color = if (found) Color.White else Color.Gray)
+                Text(name, color = if (ok) Color.White else Color.Gray)
                 Text(
-                    if (found) "$hits hits" else "not found",
+                    if (ok) "best $hits of $found" else "not found",
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.Gray,
                 )

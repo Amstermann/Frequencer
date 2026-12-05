@@ -153,7 +153,8 @@ Java_com_frequncer_app_NativeAudio_triggerPad(JNIEnv*, jobject, jint pad) {
     if (engine) engine->triggerPad(pad);
 }
 
-// Returns kick, snare, hi-hat, crash, tom (empty when not found), then the hit counts.
+// Returns kick, snare, hi-hat, crash, tom (empty when not found), then the hit counts:
+// 5 "used" (combined into the sound), then 5 "found" (sounded like that drum).
 JNIEXPORT jobjectArray JNICALL
 Java_com_frequncer_app_NativeAudio_buildDrumKit(JNIEnv* env, jobject, jfloatArray data, jint sampleRate,
                                                jfloat sensitivity) {
@@ -166,10 +167,11 @@ Java_com_frequncer_app_NativeAudio_buildDrumKit(JNIEnv* env, jobject, jfloatArra
     }
     jobjectArray result = env->NewObjectArray(kDrumCount + 1, env->FindClass("[F"), nullptr);
     if (!result) return nullptr;
-    std::vector<float> hits(kDrumCount);
+    std::vector<float> hits(2 * kDrumCount);
     for (int i = 0; i < kDrumCount; ++i) {
         env->SetObjectArrayElement(result, i, toJava(env, kit.sounds[i]));
         hits[i] = static_cast<float>(kit.hits[i]);
+        hits[kDrumCount + i] = static_cast<float>(kit.found[i]);
     }
     env->SetObjectArrayElement(result, kDrumCount, toJava(env, hits));
     return result;
