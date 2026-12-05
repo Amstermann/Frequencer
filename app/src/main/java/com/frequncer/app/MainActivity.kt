@@ -132,14 +132,14 @@ class MainActivity : ComponentActivity() {
         NativeAudio.loadSample(s.samples, s.sampleRate)
         startLoc = 0f
         endLoc = 1f
-        setCue(-1f)
+        moveCue(-1f)
         chops = emptyList()
         NativeAudio.setSampleRange(startLoc, endLoc)
         sound = s
         status = "Loaded ${s.name} (%.1f s, %d Hz)".format(s.seconds, s.sampleRate)
     }
 
-    private fun setCue(frac: Float) {
+    private fun moveCue(frac: Float) {
         cue = frac
         NativeAudio.setSampleCue(frac)
         if (!NativeAudio.isSamplePlaying()) playhead = frac
@@ -260,7 +260,7 @@ class MainActivity : ComponentActivity() {
                         }
                         NativeAudio.setSampleRange(startLoc, endLoc)
                     },
-                    onSeek = { setCue(it) },
+                    onSeek = { moveCue(it) },
                 )
                 Text(
                     "Start %.2f s   End %.2f s   (tap to set the playhead, drag a flag, pinch to zoom)"
@@ -444,7 +444,7 @@ class MainActivity : ComponentActivity() {
                                         startLoc = chop.start
                                         endLoc = chop.end
                                         NativeAudio.setSampleRange(startLoc, endLoc)
-                                        setCue(-1f)
+                                        moveCue(-1f)
                                         NativeAudio.playSample()
                                         samplePlaying = true
                                     },
