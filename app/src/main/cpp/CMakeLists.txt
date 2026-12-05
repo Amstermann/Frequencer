@@ -7,6 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(oboe REQUIRED CONFIG)
 
 add_library(frequncer SHARED
+    Analyzer.cpp
     AudioEngine.cpp
     jni_bridge.cpp)
 

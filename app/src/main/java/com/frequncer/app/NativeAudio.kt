@@ -22,4 +22,11 @@ object NativeAudio {
 
     /** Play position as a fraction of the sample, or -1 when not playing. */
     external fun samplePosition(): Float
+
+    /**
+     * Finds and sorts the sounds between [startFrac] and [endFrac] (fractions of [samples]).
+     * [sensitivity] 0..1 is the chop amount. Returns 4 floats per chop:
+     * start fraction, end fraction, [SoundType] ordinal, pitch Hz (0 = unpitched).
+     */
+    external fun analyze(samples: FloatArray, sampleRate: Int, sensitivity: Float, startFrac: Float, endFrac: Float): FloatArray
 }

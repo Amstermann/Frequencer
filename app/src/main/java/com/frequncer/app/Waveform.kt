@@ -86,6 +86,7 @@ fun WaveformEditor(
     start: Float,
     end: Float,
     playhead: Float,
+    chops: List<Chop>,
     onLocatorChange: (Locator, Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -173,6 +174,16 @@ fun WaveformEditor(
             x++
         }
         drawLine(Color(0x33FFFFFF), Offset(0f, mid), Offset(w, mid))
+
+        // Found sounds: a coloured band along the bottom and a thin line at each start.
+        val band = 8.dp.toPx()
+        for (c in chops) {
+            val cx0 = xOf(c.start)
+            val cx1 = xOf(c.end)
+            if (cx1 < 0f || cx0 > w) continue
+            drawRect(c.type.color, Offset(max(0f, cx0), h - band), Size(min(w, cx1) - max(0f, cx0), band))
+            if (cx0 >= 0f) drawLine(c.type.color.copy(alpha = 0.7f), Offset(cx0, 0f), Offset(cx0, h - band), 1.5f)
+        }
 
         // Dim everything outside the start..end region.
         val shade = Color(0x99000000)

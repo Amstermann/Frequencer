@@ -11,12 +11,15 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
@@ -59,6 +62,11 @@ class MainActivity : ComponentActivity() {
     private var endLoc by mutableFloatStateOf(1f)
     private var playhead by mutableFloatStateOf(-1f)
 
+    // Analysis results for the loaded sound, and the "chop amount" (0..1).
+    private var chops by mutableStateOf<List<Chop>>(emptyList())
+    private var chopAmount by mutableFloatStateOf(0.5f)
+    private var analysing by mutableStateOf(false)
+
     private val builtInSounds: List<String> by lazy {
         assets.list(BUILT_IN_DIR).orEmpty().filterNot { it.endsWith(".txt") }.sorted()
     }
@@ -92,6 +100,7 @@ class MainActivity : ComponentActivity() {
         startLoc = 0f
         endLoc = 1f
         playhead = -1f
+        chops = emptyList()
         NativeAudio.setSampleRange(startLoc, endLoc)
         sound = s
         status = "Loaded ${s.name} (%.1f s, %d Hz)".format(s.seconds, s.sampleRate)
@@ -118,6 +127,7 @@ class MainActivity : ComponentActivity() {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: uri.lastPathSegment ?: "Sound"
 
+    @OptIn(ExperimentalLayoutApi::class)
     @Composable
     private fun Screen() {
         val scope = rememberCoroutineScope()
@@ -202,6 +212,7 @@ class MainActivity : ComponentActivity() {
                     start = startLoc,
                     end = endLoc,
                     playhead = playhead,
+                    chops = chops,
                     onLocatorChange = { which, frac ->
                         // Keep start before end.
                         when (which) {
@@ -229,6 +240,59 @@ class MainActivity : ComponentActivity() {
                     },
                     enabled = !recording,
                 ) { Text(if (samplePlaying) "Stop" else "Play") }
+
+                // Analyse: chop between the locators and sort each chop by sound type.
+                Text("Chop amount: ${(chopAmount * 100).toInt()}%", style = MaterialTheme.typography.titleSmall)
+                Slider(value = chopAmount, onValueChange = { chopAmount = it })
+                Button(
+                    onClick = {
+                        analysing = true
+                        status = "Analysing..."
+                        val from = startLoc
+                        val to = endLoc
+                        val amount = chopAmount
+                        scope.launch {
+                            val found = withContext(Dispatchers.Default) {
+                                parseChops(NativeAudio.analyze(s.samples, s.sampleRate, amount, from, to))
+                            }
+                            if (sound === s) {
+                                chops = found
+                                status = "Found ${found.size} sounds"
+                            }
+                            analysing = false
+                        }
+                    },
+                    enabled = !recording && !analysing,
+                ) { Text(if (analysing) "Analysing..." else "Analyse") }
+
+                // Found sounds, grouped by type. Tap one to hear it.
+                SoundType.entries.forEach { type ->
+                    val ofType = chops.filter { it.type == type }
+                    if (ofType.isNotEmpty()) {
+                        Text("${type.label} (${ofType.size})", color = type.color, style = MaterialTheme.typography.titleSmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            ofType.forEachIndexed { i, chop ->
+                                AssistChip(
+                                    onClick = {
+                                        startLoc = chop.start
+                                        endLoc = chop.end
+                                        NativeAudio.setSampleRange(startLoc, endLoc)
+                                        NativeAudio.playSample()
+                                        samplePlaying = true
+                                    },
+                                    label = { Text(listOfNotNull("${i + 1}", chop.note).joinToString(" ")) },
+                                )
+                            }
+                        }
+                    }
+                }
+                if (chops.isNotEmpty()) {
+                    OutlinedButton(onClick = {
+                        startLoc = 0f
+                        endLoc = 1f
+                        NativeAudio.setSampleRange(startLoc, endLoc)
+                    }) { Text("Reset locators") }
+                }
             }
 
             Text("Test tone", style = MaterialTheme.typography.titleSmall)

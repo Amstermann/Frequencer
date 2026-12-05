@@ -1,6 +1,10 @@
 #include <jni.h>
-#include <memory>
 
+#include <algorithm>
+#include <memory>
+#include <vector>
+
+#include "Analyzer.h"
 #include "AudioEngine.h"
 
 namespace {
@@ -63,6 +67,35 @@ Java_com_frequncer_app_NativeAudio_setSampleRange(JNIEnv*, jobject, jfloat start
 JNIEXPORT jfloat JNICALL
 Java_com_frequncer_app_NativeAudio_samplePosition(JNIEnv*, jobject) {
     return engine ? engine->samplePosition() : -1.0f;
+}
+
+// Returns 4 floats per chop: start fraction, end fraction, SoundType, pitch in Hz (0 = none).
+JNIEXPORT jfloatArray JNICALL
+Java_com_frequncer_app_NativeAudio_analyze(JNIEnv* env, jobject, jfloatArray data, jint sampleRate,
+                                          jfloat sensitivity, jfloat startFrac, jfloat endFrac) {
+    const jsize n = env->GetArrayLength(data);
+    jfloat* ptr = env->GetFloatArrayElements(data, nullptr);
+    if (!ptr || n == 0) {
+        if (ptr) env->ReleaseFloatArrayElements(data, ptr, JNI_ABORT);
+        return env->NewFloatArray(0);
+    }
+    const auto size = static_cast<size_t>(n);
+    const auto from = static_cast<size_t>(std::clamp(startFrac, 0.0f, 1.0f) * static_cast<float>(size));
+    const auto to = static_cast<size_t>(std::clamp(endFrac, 0.0f, 1.0f) * static_cast<float>(size));
+    const std::vector<Chop> chops = analyzeSound(ptr, size, sampleRate, sensitivity, from, to);
+    env->ReleaseFloatArrayElements(data, ptr, JNI_ABORT);
+
+    std::vector<jfloat> out;
+    out.reserve(chops.size() * 4);
+    for (const Chop& c : chops) {
+        out.push_back(static_cast<float>(c.start) / static_cast<float>(size));
+        out.push_back(static_cast<float>(c.end) / static_cast<float>(size));
+        out.push_back(static_cast<float>(static_cast<int>(c.type)));
+        out.push_back(c.pitchHz);
+    }
+    jfloatArray result = env->NewFloatArray(static_cast<jsize>(out.size()));
+    if (result) env->SetFloatArrayRegion(result, 0, static_cast<jsize>(out.size()), out.data());
+    return result;
 }
 
 }  // extern "C"

@@ -3,7 +3,7 @@
 Android sample-chopping sequencer. Kotlin + Jetpack Compose UI, C++ audio engine on [Oboe](https://github.com/google/oboe).
 
 ## Status
-Step 2 of 9: load sounds (file picker, built-in, mic recording), waveform, playback.
+Load sounds (file, built-in, mic), waveform with locators/zoom, and Analyse: chop and sort into kick/snare/hihat/sub/bass/keys/pad/drone.
 
 ## Build
 Open the folder in Android Studio (needs NDK and CMake from SDK Manager > SDK Tools) and press Run.
@@ -13,4 +13,5 @@ C++ DSP unit test (desktop):
 
 ```
 for t in sine_oscillator sample_player; do g++ -std=c++17 -pthread -I app/src/main/cpp app/src/test/cpp/${t}_test.cpp -o $t && ./$t; done
+g++ -std=c++17 -O2 -I app/src/main/cpp app/src/test/cpp/analyzer_test.cpp app/src/main/cpp/Analyzer.cpp -o analyzer_test && ./analyzer_test
 ```
