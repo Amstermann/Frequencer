@@ -84,6 +84,27 @@ class SoundLibrary(private val context: Context) {
 
     fun delete(file: File) = file.delete()
 
+    /**
+     * All my sounds as one sample pack: a zip with a folder per category, saved to the
+     * phone's Download/Frequncer folder. Returns where it went. Throws if there are none.
+     */
+    fun exportPack(name: String): String {
+        val bytes = java.io.ByteArrayOutputStream()
+        var count = 0
+        java.util.zip.ZipOutputStream(bytes).use { zip ->
+            for (t in DrumType.SHOWN) {
+                for (f in sounds(t)) {
+                    zip.putNextEntry(java.util.zip.ZipEntry("$name/${t.label}/${f.name}"))
+                    f.inputStream().use { it.copyTo(zip) }
+                    zip.closeEntry()
+                    count++
+                }
+            }
+        }
+        if (count == 0) throw IllegalStateException("My sounds is empty")
+        return export("$name.zip", "application/zip", bytes.toByteArray()) + " ($count sounds)"
+    }
+
     // ---- Kits ----
 
     fun kits(): List<SavedKit> =

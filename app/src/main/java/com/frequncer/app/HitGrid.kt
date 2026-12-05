@@ -27,6 +27,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -205,6 +209,23 @@ fun MySoundsScreen(library: SoundLibrary, dm: DrumMachine, onStatus: (String) ->
                 "The drum machine's Random kit picks from these folders.",
             style = MaterialTheme.typography.bodySmall,
         )
+        // Sample pack: every sound here in one zip, a folder per category.
+        val scope = rememberCoroutineScope()
+        var packing by remember { mutableStateOf(false) }
+        Button(onClick = {
+            packing = true
+            onStatus("Making the sample pack...")
+            scope.launch {
+                val msg = try {
+                    val name = "Frequncer pack " + java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date())
+                    "Sample pack saved to " + withContext(Dispatchers.IO) { library.exportPack(name) }
+                } catch (e: Throwable) {
+                    "Sample pack failed: ${e.message}"
+                }
+                onStatus(msg)
+                packing = false
+            }
+        }, enabled = !packing) { Text(if (packing) "Packing..." else "Export sample pack (zip)") }
         DrumType.SHOWN.forEach { t ->
             val i = t.ordinal
             val files = remember(version) { library.sounds(t) }
