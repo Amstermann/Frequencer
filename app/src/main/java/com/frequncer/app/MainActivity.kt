@@ -68,10 +68,11 @@ class MainActivity : ComponentActivity() {
     private var chopAmount by mutableFloatStateOf(0.5f)
     private var analysing by mutableStateOf(false)
 
-    // Stems of the original sound: index 0 is the full mix, then drums, bass, other.
-    private var stems by mutableStateOf<List<Sound>>(emptyList())
+    // Stems of the original sound as (label, sound); the first is the full mix.
+    private var stems by mutableStateOf<List<Pair<String, Sound>>>(emptyList())
     private var separating by mutableStateOf(false)
     private var stemProgress by mutableFloatStateOf(0f)
+    private var aiStatus by mutableStateOf("")
 
     private val builtInSounds: List<String> by lazy {
         assets.list(BUILT_IN_DIR).orEmpty().filterNot { it.endsWith(".txt") }.sorted()
@@ -98,6 +99,12 @@ class MainActivity : ComponentActivity() {
         // Release the audio device when the app is not visible.
         NativeAudio.stop()
         super.onStop()
+    }
+
+    /** False if the user loaded a different sound while stems were being made. */
+    private fun stillCurrent(mix: Sound): Boolean {
+        val cur = sound ?: return false
+        return cur === mix || stems.any { it.second === cur }
     }
 
     /** keepStems: switching between stems of the same sound keeps the stem list. */
@@ -249,8 +256,9 @@ class MainActivity : ComponentActivity() {
                     enabled = !recording,
                 ) { Text(if (samplePlaying) "Stop" else "Play") }
 
-                // Stems: split the sound into drums / bass / other, then pick one to work on.
-                if (stems.isEmpty()) {
+                // Stems: quick (signal processing: drums / bass / other) or AI (adds vocals).
+                val mix = stems.firstOrNull()?.second ?: s
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Button(
                         onClick = {
                             separating = true
@@ -258,42 +266,75 @@ class MainActivity : ComponentActivity() {
                             status = "Separating stems..."
                             scope.launch {
                                 val parts = withContext(Dispatchers.Default) {
-                                    NativeAudio.separateStems(s.samples, s.sampleRate)
+                                    NativeAudio.separateStems(mix.samples, mix.sampleRate)
                                 }
-                                if (sound === s) {
-                                    stems = listOf(
-                                        s,
-                                        Sound("${s.name} - Drums", parts[0], s.sampleRate),
-                                        Sound("${s.name} - Bass", parts[1], s.sampleRate),
-                                        Sound("${s.name} - Other", parts[2], s.sampleRate),
-                                    )
-                                    status = "Stems ready: tap one to hear it, analyse it, or chop it"
-                                }
+                                if (stillCurrent(mix)) stems = listOf("Full mix" to mix) +
+                                    listOf("Drums", "Bass", "Other").mapIndexed { i, label ->
+                                        label to Sound("${mix.name} - $label", parts[i], mix.sampleRate)
+                                    }
+                                status = "Stems ready: tap one to hear it, analyse it, or chop it"
                                 separating = false
                             }
                         },
                         enabled = !recording && !separating,
-                    ) {
-                        Text(if (separating) "Separating ${(stemProgress * 100).toInt()}%" else "Separate stems")
+                    ) { Text("Quick stems") }
+                    Button(
+                        onClick = {
+                            separating = true
+                            stemProgress = 0f
+                            scope.launch {
+                                try {
+                                    val ctx = this@MainActivity
+                                    if (!AiStems.isModelReady(ctx)) {
+                                        aiStatus = "Downloading AI model (166 MB, once)"
+                                        withContext(Dispatchers.IO) {
+                                            AiStems.downloadModel(ctx) { stemProgress = it }
+                                        }
+                                    }
+                                    aiStatus = "AI separating (can take a few minutes)"
+                                    stemProgress = 0f
+                                    val parts = withContext(Dispatchers.Default) {
+                                        AiStems.separate(ctx, mix) { stemProgress = it }
+                                    }
+                                    if (stillCurrent(mix)) stems = listOf("Full mix" to mix) +
+                                        AiStems.STEM_NAMES.mapIndexed { i, label ->
+                                            label to Sound("${mix.name} - $label", parts[i], AiStems.SAMPLE_RATE)
+                                        }
+                                    status = "AI stems ready: tap one to hear it, analyse it, or chop it"
+                                } catch (e: Throwable) {
+                                    status = "AI stems failed: ${e.message}"
+                                } finally {
+                                    aiStatus = ""
+                                    separating = false
+                                }
+                            }
+                        },
+                        enabled = !recording && !separating,
+                    ) { Text("AI stems + vocals") }
+                }
+                if (separating) {
+                    val what = aiStatus.ifEmpty { "Separating" }
+                    Text("$what: ${(stemProgress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                }
+                LaunchedEffect(separating, aiStatus) {
+                    // The quick separator reports progress from C++; the AI path sets it directly.
+                    while (separating && aiStatus.isEmpty()) {
+                        delay(200)
+                        stemProgress = NativeAudio.stemProgress()
                     }
-                    LaunchedEffect(separating) {
-                        while (separating) {
-                            delay(200)
-                            stemProgress = NativeAudio.stemProgress()
-                        }
-                    }
-                } else {
+                }
+                if (stems.isNotEmpty()) {
                     Text("Stems", style = MaterialTheme.typography.titleSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Full mix", "Drums", "Bass", "Other").forEachIndexed { i, label ->
+                        stems.forEach { (label, stem) ->
                             FilterChip(
-                                selected = sound === stems[i],
+                                selected = sound === stem,
                                 onClick = {
                                     if (samplePlaying) {
                                         NativeAudio.stopSample()
                                         samplePlaying = false
                                     }
-                                    useSound(stems[i], keepStems = true)
+                                    useSound(stem, keepStems = true)
                                 },
                                 label = { Text(label) },
                             )
