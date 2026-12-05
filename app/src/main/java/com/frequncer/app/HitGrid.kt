@@ -3,7 +3,9 @@ package com.frequncer.app
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +16,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -79,7 +83,7 @@ fun CategoryButtons(current: DrumType?, onPick: (DrumType) -> Unit) {
  * and select it; then put it in any of the 6 categories ([onCategory], undoable) and add it
  * to my sounds in that category's folder.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun HitGrid(
     hits: List<HitMark>,
@@ -94,6 +98,7 @@ fun HitGrid(
     }
     var selected by remember(source) { mutableIntStateOf(-1) }
     var selectedSound by remember(source) { mutableStateOf<FloatArray?>(null) }
+    var menuFor by remember(source) { mutableIntStateOf(-1) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("All hits in the drums stem (${hits.size})", style = MaterialTheme.typography.titleSmall)
@@ -108,35 +113,57 @@ fun HitGrid(
                 )
             }
         }
+        val sel = hits.getOrNull(selected)
+        val sound = selectedSound
+        if (sel != null && sound != null) {
+            Text("Hit ${selected + 1}: put it in (or hold a square)", style = MaterialTheme.typography.bodySmall)
+            CategoryButtons(sel.category) { onCategory(selected, it) }
+            Button(onClick = {
+                val f: File = library.save(sel.category, sound, source.sampleRate)
+                onStatus("Saved \"${f.nameWithoutExtension}\" in my sounds / ${sel.category.label}")
+            }) { Text("Add to my sounds as ${sel.category.label}") }
+        }
+        Text("Tap a square to hear it, hold it to change its category", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             hits.forEachIndexed { index, h ->
                 // The selected hit stays visible after moving it to another category.
                 if (filter != null && h.category != filter && index != selected) return@forEachIndexed
+                fun select() {
+                    val s = NativeAudio.cleanHit(source.samples, source.sampleRate, h.start, h.end, h.found)
+                    selected = index
+                    selectedSound = s
+                    preview(s, source.sampleRate)
+                }
                 Box(
                     Modifier
                         .size(40.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(Color(h.category.color).copy(alpha = if (index == selected) 1f else 0.55f))
                         .then(if (index == selected) Modifier.border(2.dp, Color.White, RoundedCornerShape(6.dp)) else Modifier)
-                        .clickable {
-                            val s = NativeAudio.cleanHit(source.samples, source.sampleRate, h.start, h.end, h.found)
-                            selected = index
-                            selectedSound = s
-                            preview(s, source.sampleRate)
-                        },
+                        .combinedClickable(
+                            onClick = { select() },
+                            onLongClick = {
+                                select()
+                                menuFor = index
+                            },
+                        ),
                     contentAlignment = Alignment.Center,
-                ) { Text("${index + 1}", fontSize = 11.sp, color = Color.White) }
+                ) {
+                    Text("${index + 1}", fontSize = 11.sp, color = Color.White)
+                    // Hold a square: its 6 categories pop up right there.
+                    DropdownMenu(expanded = menuFor == index, onDismissRequest = { menuFor = -1 }) {
+                        DrumType.SHOWN.forEach { t ->
+                            DropdownMenuItem(
+                                text = { Text(t.label, color = Color(t.color)) },
+                                onClick = {
+                                    onCategory(index, t)
+                                    menuFor = -1
+                                },
+                            )
+                        }
+                    }
+                }
             }
-        }
-        val sel = hits.getOrNull(selected)
-        val sound = selectedSound
-        if (sel != null && sound != null) {
-            Text("Hit ${selected + 1}: put it in", style = MaterialTheme.typography.bodySmall)
-            CategoryButtons(sel.category) { onCategory(selected, it) }
-            Button(onClick = {
-                val f: File = library.save(sel.category, sound, source.sampleRate)
-                onStatus("Saved \"${f.nameWithoutExtension}\" in my sounds / ${sel.category.label}")
-            }) { Text("Add to my sounds as ${sel.category.label}") }
         }
     }
 }

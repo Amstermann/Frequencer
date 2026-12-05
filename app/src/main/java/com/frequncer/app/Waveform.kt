@@ -94,6 +94,10 @@ fun WaveformEditor(
     // Called when a flag drag begins and ends (for undo).
     onDragStart: () -> Unit = {},
     onDragEnd: () -> Unit = {},
+    // Beat grid and song parts, as fractions of the sound (parts: start, end, colour).
+    beats: List<Float> = emptyList(),
+    bars: List<Float> = emptyList(),
+    parts: List<Triple<Float, Float, Color>> = emptyList(),
 ) {
     val summary = remember(samples) { PeakSummary(samples) }
     // Visible window: [viewStart, viewStart + 1/zoom]. Reset when the sound changes.
@@ -201,6 +205,26 @@ fun WaveformEditor(
             x++
         }
         drawLine(Color(0x33FFFFFF), Offset(0f, mid), Offset(w, mid))
+
+        // Beat grid: faint lines on beats, brighter ones on bar starts. Beats are left out
+        // when they would be closer than 4 px.
+        if (beats.size > 1 && (beats[1] - beats[0]) / visible * w >= 4f) {
+            for (b in beats) {
+                val bx = xOf(b)
+                if (bx in 0f..w) drawLine(Color(0x22FFFFFF), Offset(bx, 0f), Offset(bx, h), 1f)
+            }
+        }
+        for (b in bars) {
+            val bx = xOf(b)
+            if (bx in 0f..w) drawLine(Color(0x66FFFFFF), Offset(bx, 0f), Offset(bx, h), 1.5f)
+        }
+        // Song parts: a coloured band along the top.
+        val partBand = 6.dp.toPx()
+        for ((a, b, color) in parts) {
+            val px0 = max(0f, xOf(a))
+            val px1 = min(w, xOf(b))
+            if (px1 - px0 > 1f) drawRect(color, Offset(px0, 0f), Size(px1 - px0 - 1f, partBand))
+        }
 
         // Found sounds: a coloured band along the bottom and a thin line at each start.
         val band = 8.dp.toPx()

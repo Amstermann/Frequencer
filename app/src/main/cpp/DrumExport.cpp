@@ -56,20 +56,14 @@ std::vector<uint8_t> encodeWav16(const float* samples, size_t numSamples, int sa
     return b;
 }
 
-std::vector<uint8_t> makeDrumMidi(const std::array<uint32_t, kExportRows>& rows, int steps, int bars, float bpm) {
-    constexpr int kPpq = 96;
-    const int ticksPerStep = kPpq / 4;  // 16th notes
-    const int noteLen = ticksPerStep / 2;
-    struct Ev { uint32_t tick; bool on; int note; };
+std::vector<uint8_t> writeDrumMidi(std::vector<MidiNote> notes, int ppq, float bpm, uint32_t endTick) {
+    struct Ev { uint32_t tick; bool on; int note; int velocity; };
     std::vector<Ev> evs;
-    for (int bar = 0; bar < bars; ++bar)
-        for (int s = 0; s < steps; ++s)
-            for (int r = 0; r < kExportRows; ++r) {
-                if (!((rows[r] >> s) & 1u)) continue;
-                const uint32_t t = static_cast<uint32_t>((bar * steps + s) * ticksPerStep);
-                evs.push_back({t, true, kGmDrumNotes[r]});
-                evs.push_back({t + noteLen, false, kGmDrumNotes[r]});
-            }
+    evs.reserve(notes.size() * 2);
+    for (const MidiNote& n : notes) {
+        evs.push_back({n.tick, true, n.note, std::clamp(n.velocity, 1, 127)});
+        evs.push_back({n.tick + std::max<uint32_t>(1, n.length), false, n.note, 0});
+    }
     // By time; at the same tick, note-offs first.
     std::stable_sort(evs.begin(), evs.end(), [](const Ev& a, const Ev& b) {
         return a.tick != b.tick ? a.tick < b.tick : (!a.on && b.on);
@@ -88,11 +82,10 @@ std::vector<uint8_t> makeDrumMidi(const std::array<uint32_t, kExportRows>& rows,
         last = e.tick;
         track.push_back(e.on ? 0x99 : 0x89);  // channel 10
         track.push_back(static_cast<uint8_t>(e.note));
-        track.push_back(e.on ? 100 : 0);
+        track.push_back(static_cast<uint8_t>(e.velocity));
     }
-    // End of track exactly at the end of the loop, so it repeats in time.
-    const uint32_t end = static_cast<uint32_t>(bars * steps * ticksPerStep);
-    putVarLen(track, end > last ? end - last : 0);
+    // End of track exactly at endTick (e.g. the end of the loop), so it repeats in time.
+    putVarLen(track, endTick > last ? endTick - last : 0);
     track.insert(track.end(), {0xFF, 0x2F, 0x00});
 
     std::vector<uint8_t> b;
@@ -100,11 +93,25 @@ std::vector<uint8_t> makeDrumMidi(const std::array<uint32_t, kExportRows>& rows,
     putBE(b, 6, 4);
     putBE(b, 0, 2);  // type 0
     putBE(b, 1, 2);  // one track
-    putBE(b, kPpq, 2);
+    putBE(b, static_cast<uint32_t>(ppq), 2);
     putText(b, "MTrk");
     putBE(b, static_cast<uint32_t>(track.size()), 4);
     b.insert(b.end(), track.begin(), track.end());
     return b;
+}
+
+std::vector<uint8_t> makeDrumMidi(const std::array<uint32_t, kExportRows>& rows, int steps, int bars, float bpm) {
+    constexpr int kPpq = 96;
+    const uint32_t ticksPerStep = kPpq / 4;  // 16th notes
+    std::vector<MidiNote> notes;
+    for (int bar = 0; bar < bars; ++bar)
+        for (int s = 0; s < steps; ++s)
+            for (int r = 0; r < kExportRows; ++r) {
+                if (!((rows[r] >> s) & 1u)) continue;
+                notes.push_back({static_cast<uint32_t>(bar * steps + s) * ticksPerStep, kGmDrumNotes[r], 100,
+                                 ticksPerStep / 2});
+            }
+    return writeDrumMidi(std::move(notes), kPpq, bpm, static_cast<uint32_t>(bars * steps) * ticksPerStep);
 }
 
 std::vector<float> renderDrumLoop(const std::array<std::vector<float>, kExportRows>& sounds,

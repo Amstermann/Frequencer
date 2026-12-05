@@ -28,6 +28,7 @@ public:
     void setSampleRange(float start, float end) { player_.setRange(start, end); }
     float samplePosition() const { return player_.position(); }
     void setSampleCue(float frac) { player_.setCue(frac); }
+    void setSampleLoop(bool on) { player_.setLooping(on); }
 
     // Pads: one-shot sounds that play over everything else. 0..5 are the drum kit
     // (kick, snare, hi-hat, crash, tom, other; also played by the sequencer); 6 is for previews.

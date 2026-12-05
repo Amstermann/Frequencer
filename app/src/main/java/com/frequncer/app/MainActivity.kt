@@ -33,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -116,6 +117,27 @@ class MainActivity : ComponentActivity() {
     private var selectedChop by mutableIntStateOf(-1)
     // Locators when a flag drag started, for undo.
     private var locatorsBeforeDrag: Pair<Float, Float>? = null
+
+    // Loop playback; snap the start flag to the start of the attack; loop length in bars (0 = free).
+    private var loopOn by mutableStateOf(false)
+    private var snapAttack by mutableStateOf(true)
+    private var loopBars by mutableIntStateOf(0)
+    // Tempo / key detection switches, and the results for the sound they were found in.
+    private var tempoOn by mutableStateOf(true)
+    private var keyOn by mutableStateOf(true)
+    private var tempo by mutableStateOf<Tempo?>(null)
+    private var tempoSound by mutableStateOf<Sound?>(null)
+    private var musicKey by mutableStateOf<MusicKey?>(null)
+    private var keySound by mutableStateOf<Sound?>(null)
+    // Song parts of the sound on screen, and the drum groove found last.
+    private var foundParts by mutableStateOf<List<FoundPart>>(emptyList())
+    private var partsSound by mutableStateOf<Sound?>(null)
+    private var findingParts by mutableStateOf(false)
+    private var groove by mutableStateOf<Groove?>(null)
+    private var grooveBusy by mutableStateOf(false)
+    private var grooveStartedAt = 0L
+    private var grooveProgressValue by mutableFloatStateOf(0f)
+    private val partsLibrary by lazy { PartsLibrary(this) }
     // 0 = Sound, 1 = My sounds, 2 = Drum machine.
     private var tab by mutableIntStateOf(0)
     private var buildingKit by mutableStateOf(false)
@@ -209,6 +231,7 @@ class MainActivity : ComponentActivity() {
         moveCue(-1f)
         chops = emptyList()
         NativeAudio.setSampleRange(startLoc, endLoc)
+        NativeAudio.setSampleLoop(loopOn)
         sound = s
         status = "Loaded ${s.name} (%.1f s, %d Hz)".format(s.seconds, s.sampleRate)
     }
@@ -277,6 +300,27 @@ class MainActivity : ComponentActivity() {
         cue = frac
         NativeAudio.setSampleCue(frac)
         if (!NativeAudio.isSamplePlaying()) playhead = frac
+    }
+
+    /**
+     * Snaps the start flag to the start of the nearest attack (if [snap] and snapping is on)
+     * and, with a loop length chosen and a tempo found, puts the end flag that many bars later.
+     */
+    private fun fitLoop(s: Sound, snap: Boolean) {
+        val n = s.samples.size
+        if (n == 0) return
+        var a = startLoc
+        if (snap && snapAttack) {
+            val pos = (a * n).toInt()
+            a = NativeAudio.nearestAttack(s.samples, s.sampleRate, pos, s.sampleRate * 15 / 100).toFloat() / n
+        }
+        var b = endLoc
+        val t = tempo
+        if (loopBars > 0 && t != null && t.found && tempoSound === s) {
+            b = (a + loopBars * t.barSeconds / s.seconds).coerceAtMost(1f)
+        }
+        if (b <= a) b = endLoc.coerceAtLeast(a)
+        applyLocators(a, b)
     }
 
     private fun applyLocators(a: Float, b: Float) {
@@ -367,7 +411,7 @@ class MainActivity : ComponentActivity() {
                 ) { Text(if (r != null) "Redo: $r" else "Redo", maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
             TabRow(selectedTabIndex = tab) {
-                listOf("Sound", "My sounds", "Drum machine").forEachIndexed { i, label ->
+                listOf("Sound", "My sounds", "Drum machine", "Parts").forEachIndexed { i, label ->
                     Tab(selected = tab == i, onClick = { tab = i }, text = { Text(label) })
                 }
             }
@@ -378,8 +422,16 @@ class MainActivity : ComponentActivity() {
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
-                    if (tab == 1) MySoundsScreen(library, drumMachine) { status = it }
-                    else DrumMachineScreen(drumMachine) { status = it }
+                    when (tab) {
+                        1 -> MySoundsScreen(library, drumMachine) { status = it }
+                        2 -> DrumMachineScreen(drumMachine) { status = it }
+                        else -> PartsScreen(partsLibrary, onOpen = { p ->
+                            runCatching { AudioDecoder.decodeFile(p.file) }.onSuccess {
+                                useSound(Sound("${p.song} - ${p.label.label}", it.samples, it.sampleRate))
+                                tab = 0
+                            }.onFailure { status = "Could not open the part: ${it.message}" }
+                        }) { status = it }
+                    }
                 }
             }
         }
@@ -471,6 +523,9 @@ class MainActivity : ComponentActivity() {
                     end = endLoc,
                     playhead = playhead,
                     chops = chops,
+                    beats = if (tempoSound === s) tempo?.beats.orEmpty().map { it / s.seconds } else emptyList(),
+                    bars = if (tempoSound === s) tempo?.bars.orEmpty().map { it / s.seconds } else emptyList(),
+                    parts = if (partsSound === s) foundParts.map { Triple(it.start / s.seconds, it.end / s.seconds, Color(it.label.color)) } else emptyList(),
                     onLocatorChange = { which, frac ->
                         // Keep start before end.
                         when (which) {
@@ -484,6 +539,8 @@ class MainActivity : ComponentActivity() {
                     onDragEnd = {
                         val before = locatorsBeforeDrag
                         locatorsBeforeDrag = null
+                        // A moved start flag snaps to the attack and keeps the loop length.
+                        if (before != null && before.first != startLoc) fitLoop(s, snap = true)
                         val after = startLoc to endLoc
                         if (before != null && before != after) {
                             undo.add("Move flags", SOUND_SCOPE,
@@ -509,6 +566,11 @@ class MainActivity : ComponentActivity() {
                     },
                     enabled = !recording,
                 ) { Text(if (samplePlaying) "Stop" else "Play") }
+                MusicSection(s) {
+                    moveCue(-1f)
+                    NativeAudio.playSample()
+                    samplePlaying = true
+                }
 
                 // Stems: quick (signal processing: drums / bass / other) or AI (adds vocals),
                 // from the whole file or only the part between the green and red locators.
@@ -705,6 +767,24 @@ class MainActivity : ComponentActivity() {
                     JobProgress("Analysing", analyseProgress, analyseStartedAt)
                 }
 
+                chops.getOrNull(selectedChop)?.let { chop ->
+                    val n = selectedChop
+                    Text("Selected sound: put it in", style = MaterialTheme.typography.bodySmall)
+                    CategoryButtons(chop.category) { t ->
+                        if (t != chop.category) {
+                            val new = chops.toMutableList().also { it[n] = chop.copy(userCategory = t) }
+                            setChops("Sound to ${t.label}", new)
+                        }
+                    }
+                    Button(onClick = {
+                        val a = (chop.start * s.samples.size).toInt().coerceIn(0, s.samples.size)
+                        val b = (chop.end * s.samples.size).toInt().coerceIn(a, s.samples.size)
+                        if (b > a) {
+                            val f = library.save(chop.category, s.samples.copyOfRange(a, b), s.sampleRate)
+                            status = "Saved \"${f.nameWithoutExtension}\" in my sounds / ${chop.category.label}"
+                        }
+                    }) { Text("Add to my sounds as ${chop.category.label}") }
+                }
                 // Found sounds, in the 6 categories. Tap one to hear it, then put it in any
                 // category or add it to my sounds.
                 DrumType.SHOWN.forEach { cat ->
@@ -729,24 +809,6 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
-                }
-                chops.getOrNull(selectedChop)?.let { chop ->
-                    val n = selectedChop
-                    Text("Selected sound: put it in", style = MaterialTheme.typography.bodySmall)
-                    CategoryButtons(chop.category) { t ->
-                        if (t != chop.category) {
-                            val new = chops.toMutableList().also { it[n] = chop.copy(userCategory = t) }
-                            setChops("Sound to ${t.label}", new)
-                        }
-                    }
-                    Button(onClick = {
-                        val a = (chop.start * s.samples.size).toInt().coerceIn(0, s.samples.size)
-                        val b = (chop.end * s.samples.size).toInt().coerceIn(a, s.samples.size)
-                        if (b > a) {
-                            val f = library.save(chop.category, s.samples.copyOfRange(a, b), s.sampleRate)
-                            status = "Saved \"${f.nameWithoutExtension}\" in my sounds / ${chop.category.label}"
-                        }
-                    }) { Text("Add to my sounds as ${chop.category.label}") }
                 }
                 if (chops.isNotEmpty()) {
                     OutlinedButton(onClick = { setLocators("Reset flags", 0f, 1f) }) { Text("Reset locators") }
@@ -775,6 +837,244 @@ class MainActivity : ComponentActivity() {
             }
         }
     }
+
+    /**
+     * Loop, attack snap and loop length; tempo and key; song parts; drum groove and exports.
+     */
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun MusicSection(s: Sound, play: () -> Unit) {
+        val scope = rememberCoroutineScope()
+
+        // Loop controls.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FilterChip(selected = loopOn, onClick = {
+                loopOn = !loopOn
+                NativeAudio.setSampleLoop(loopOn)
+            }, label = { Text("Loop") })
+            FilterChip(selected = snapAttack, onClick = {
+                snapAttack = !snapAttack
+                if (snapAttack) {
+                    val before = startLoc to endLoc
+                    fitLoop(s, snap = true)
+                    val after = startLoc to endLoc
+                    if (before != after) undo.add("Snap to attack", SOUND_SCOPE,
+                        { applyLocators(before.first, before.second) }, { applyLocators(after.first, after.second) })
+                }
+            }, label = { Text("Snap to attack") })
+        }
+        Text("Loop length:", style = MaterialTheme.typography.bodySmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0, 2, 4, 8).forEach { bars ->
+                FilterChip(
+                    selected = loopBars == bars,
+                    onClick = {
+                        loopBars = bars
+                        if (bars > 0) {
+                            if (tempo?.found != true || tempoSound !== s) {
+                                status = "Turn on Tempo first: the loop length needs the tempo"
+                            }
+                            val before = startLoc to endLoc
+                            fitLoop(s, snap = true)
+                            val after = startLoc to endLoc
+                            if (before != after) undo.add("Loop $bars bars", SOUND_SCOPE,
+                                { applyLocators(before.first, before.second) }, { applyLocators(after.first, after.second) })
+                        }
+                    },
+                    label = { Text(if (bars == 0) "Free" else "$bars bars") },
+                )
+            }
+        }
+
+        // Tempo and key, each with its own switch; found again for every sound or stem.
+        LaunchedEffect(s, tempoOn) {
+            if (tempoOn && tempoSound !== s) {
+                val t = withContext(Dispatchers.Default) { Tempo(NativeAudio.detectTempo(s.samples, s.sampleRate)) }
+                if (sound === s) {
+                    tempo = t
+                    tempoSound = s
+                }
+            }
+        }
+        LaunchedEffect(s, keyOn) {
+            if (keyOn && keySound !== s) {
+                val k = withContext(Dispatchers.Default) { MusicKey(NativeAudio.detectKey(s.samples, s.sampleRate)) }
+                if (sound === s) {
+                    musicKey = k
+                    keySound = s
+                }
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Switch(checked = tempoOn, onCheckedChange = { tempoOn = it })
+            Text(
+                "Tempo: " + when {
+                    !tempoOn -> "off"
+                    tempoSound !== s -> "finding..."
+                    else -> tempo?.label ?: ""
+                },
+            )
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Switch(checked = keyOn, onCheckedChange = { keyOn = it })
+            Text(
+                "Key: " + when {
+                    !keyOn -> "off"
+                    keySound !== s -> "finding..."
+                    else -> musicKey?.label ?: ""
+                },
+            )
+        }
+
+        // Song parts: found in the sound on screen and saved in the Parts list.
+        Text("Song parts", style = MaterialTheme.typography.titleSmall)
+        Button(
+            onClick = {
+                findingParts = true
+                status = "Finding beats, bars and song parts..."
+                scope.launch {
+                    try {
+                        val t = if (tempoSound === s && tempo != null) tempo!! else
+                            withContext(Dispatchers.Default) { Tempo(NativeAudio.detectTempo(s.samples, s.sampleRate)) }
+                        val k = if (keySound === s) musicKey else null
+                        val found = withContext(Dispatchers.Default) {
+                            parseParts(NativeAudio.detectSongParts(s.samples, s.sampleRate, t.raw))
+                        }
+                        val added = withContext(Dispatchers.IO) {
+                            partsLibrary.addAll(s, found, t.bpm, k?.takeIf { it.tonic >= 0 }?.label ?: "")
+                        }
+                        if (sound === s) {
+                            if (tempoOn) {
+                                tempo = t
+                                tempoSound = s
+                            }
+                            foundParts = found
+                            partsSound = s
+                        }
+                        status = "Found ${found.size} parts" +
+                            (if (added > 0) ", $added saved in the Parts tab (rate them with stars there)" else "")
+                    } catch (e: Throwable) {
+                        status = "Finding parts failed: ${e.message}"
+                    } finally {
+                        findingParts = false
+                    }
+                }
+            },
+            enabled = !findingParts && !recording,
+        ) { Text(if (findingParts) "Finding song parts..." else "Find song parts") }
+        if (partsSound === s && foundParts.isNotEmpty()) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                foundParts.forEach { p ->
+                    FilterChip(
+                        selected = kotlin.math.abs(startLoc * s.seconds - p.start) < 0.05f &&
+                            kotlin.math.abs(endLoc * s.seconds - p.end) < 0.05f,
+                        onClick = {
+                            setLocators("Select ${p.label.label}", p.start / s.seconds, (p.end / s.seconds).coerceAtMost(1f))
+                            play()
+                        },
+                        label = { Text("${p.label.label} %d:%02d".format(p.start.toInt() / 60, p.start.toInt() % 60), color = Color(p.label.color)) },
+                    )
+                }
+            }
+        }
+
+        // Drum groove: from the Drums stem if there is one, else the sound on screen.
+        Text("Drum groove", style = MaterialTheme.typography.titleSmall)
+        Button(
+            onClick = {
+                val drums = stems.firstOrNull { it.first == "Drums" }?.second ?: s
+                grooveBusy = true
+                grooveProgressValue = 0f
+                grooveStartedAt = System.currentTimeMillis()
+                status = "Finding the drum groove in ${drums.name}..."
+                val amount = chopAmount
+                scope.launch {
+                    try {
+                        val g = withContext(Dispatchers.Default) {
+                            val t = Tempo(NativeAudio.detectTempo(drums.samples, drums.sampleRate))
+                            Groove(NativeAudio.detectGroove(drums.samples, drums.sampleRate, amount, t.raw), if (t.found) t.bpm else 120f, drums.name)
+                        }
+                        groove = g
+                        status = "Groove found: ${g.summary}"
+                    } catch (e: Throwable) {
+                        status = "Finding the groove failed: ${e.message}"
+                    } finally {
+                        grooveBusy = false
+                    }
+                }
+            },
+            enabled = !grooveBusy && !recording && !separating,
+        ) { Text(if (grooveBusy) "Finding groove..." else "Find drum groove (MIDI)") }
+        if (grooveBusy) {
+            LaunchedEffect(Unit) {
+                while (true) {
+                    grooveProgressValue = NativeAudio.grooveProgress()
+                    delay(150)
+                }
+            }
+            JobProgress("Finding groove", grooveProgressValue, grooveStartedAt)
+        }
+
+        // Export menu for this sound.
+        Text("Export", style = MaterialTheme.typography.titleSmall)
+        fun export(label: String, block: () -> String) {
+            status = "$label..."
+            scope.launch {
+                status = try {
+                    "$label: saved to ${withContext(Dispatchers.IO) { block() }}"
+                } catch (e: Throwable) {
+                    "$label failed: ${e.message}"
+                }
+            }
+        }
+        val base = s.name.substringBeforeLast('.').take(40)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            OutlinedButton(onClick = {
+                val a = (startLoc * s.samples.size).toInt().coerceIn(0, s.samples.size)
+                val b = (endLoc * s.samples.size).toInt().coerceIn(a, s.samples.size)
+                val part = s.samples.copyOfRange(a, b)
+                export("Audio between the flags") {
+                    library.export("$base loop ${stamp()}.wav", "audio/wav", NativeAudio.encodeWav(part, s.sampleRate))
+                }
+            }) { Text("Audio (between flags)") }
+            groove?.let { g ->
+                val name = "${g.source.substringBeforeLast('.').take(40)} ${g.bpm.toInt()}bpm"
+                OutlinedButton(onClick = {
+                    export("Groove MIDI") { library.export("$name groove ${stamp()}.mid", "audio/midi", g.midi) }
+                }) { Text("Groove MIDI") }
+                OutlinedButton(onClick = {
+                    export("Straight MIDI") { library.export("$name straight ${stamp()}.mid", "audio/midi", g.midiQuantized) }
+                }) { Text("Straight MIDI") }
+                OutlinedButton(onClick = {
+                    export("Groove template") {
+                        library.export("$name groove ${stamp()}.json", "application/json", g.templateJson().toByteArray())
+                    }
+                }) { Text("Groove template") }
+                OutlinedButton(onClick = {
+                    drumMachine.edit("Groove to drum machine") {
+                        drumMachine.setPattern(g.pattern)
+                        drumMachine.changeBpm(g.bpm.coerceIn(60f, 200f).toInt().toFloat())
+                    }
+                    status = "The groove's first-bar pattern and tempo are in the drum machine"
+                }) { Text("Groove to drum machine") }
+            }
+        }
+        groove?.let { g ->
+            Text(
+                "Groove: ${g.bpm.toInt()} BPM, ${g.summary}" +
+                    if (g.swingMs > 3f) ", off-beats %.0f ms late (swing)".format(g.swingMs) else "",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Text(
+            "Groove MIDI keeps the real timing and loudness; straight MIDI is on the 16th grid. " +
+                "Files go to Music/Frequncer. The drum machine pattern exports from the Drum machine tab.",
+            style = MaterialTheme.typography.bodySmall,
+            color = Color.Gray,
+        )
+    }
+
+    private fun stamp() = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
 
     /**
      * A long job's progress: percentage, bar, time so far and, once it can be estimated,

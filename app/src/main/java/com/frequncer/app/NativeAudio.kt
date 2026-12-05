@@ -79,4 +79,31 @@ object NativeAudio {
      * start fraction, end fraction, [SoundType] ordinal, pitch Hz (0 = unpitched).
      */
     external fun analyze(samples: FloatArray, sampleRate: Int, sensitivity: Float, startFrac: Float, endFrac: Float): FloatArray
+
+    // ---- Tempo, key, groove, song parts (MusicInfo.cpp) ----
+
+    /** Loop playback between the locators. */
+    external fun setSampleLoop(on: Boolean)
+
+    /** [bpm (0 = none), confidence, first downbeat index, beat times in seconds...]. Slow-ish. */
+    external fun detectTempo(samples: FloatArray, sampleRate: Int): FloatArray
+
+    /** [tonic 0..11 (-1 = none), minor 0/1, confidence]. */
+    external fun detectKey(samples: FloatArray, sampleRate: Int): FloatArray
+
+    /** Progress (0..1) of the running detectGroove call. */
+    external fun grooveProgress(): Float
+
+    /**
+     * The drum groove of a drum track, on the beat grid [tempo] (from detectTempo):
+     * [groove MIDI bytes, quantized MIDI bytes, template FloatArray(48), pattern IntArray(6),
+     * hits per drum IntArray(6)].
+     */
+    external fun detectGroove(samples: FloatArray, sampleRate: Int, sensitivity: Float, tempo: FloatArray): Array<Any>
+
+    /** 4 floats per part: start s, end s, [PartLabel] ordinal, group. */
+    external fun detectSongParts(samples: FloatArray, sampleRate: Int, tempo: FloatArray): FloatArray
+
+    /** Sample index of the attack nearest to [pos] within [maxDistance] samples, else [pos]. */
+    external fun nearestAttack(samples: FloatArray, sampleRate: Int, pos: Int, maxDistance: Int): Int
 }

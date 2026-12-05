@@ -129,11 +129,33 @@ static void testCue() {
     assert(out[0] == 20.0f);
 }
 
+static void testLoop() {
+    SamplePlayer p;
+    std::vector<float> d(100);
+    for (size_t i = 0; i < d.size(); ++i) d[i] = static_cast<float>(i);
+    p.setSample(d);
+    p.setRange(0.2f, 0.3f);  // samples 20..29
+    p.setLooping(true);
+    p.play();
+    std::vector<float> out(35, 0.0f);
+    p.render(out.data(), 35, 1);
+    for (size_t i = 0; i < out.size(); ++i) assert(out[i] == static_cast<float>(20 + i % 10));
+    assert(p.isPlaying());
+    p.render(out.data(), 5, 1);  // carries on across buffers
+    assert(p.isPlaying());
+    p.setLooping(false);
+    std::vector<float> rest(20, 0.0f);
+    p.render(rest.data(), 20, 1);
+    assert(!p.isPlaying());
+    std::printf("loop repeats between the locators, stops when looping is turned off\n");
+}
+
 int main() {
     testResampler();
     testPlayer();
     testRange();
     testCue();
     std::puts("Resampler and SamplePlayer tests passed");
+    testLoop();
     return 0;
 }

@@ -9,6 +9,7 @@
 #include "AudioEngine.h"
 #include "DrumExport.h"
 #include "DrumKit.h"
+#include "MusicInfo.h"
 #include "Resampler.h"
 #include "StemSeparator.h"
 
@@ -18,6 +19,7 @@ std::atomic<float> stemProgress{0.0f};
 std::atomic<bool> stemCancel{false};
 std::atomic<float> analyzeProgress{0.0f};
 std::atomic<float> drumKitProgress{0.0f};
+std::atomic<float> grooveProgress{0.0f};
 
 jfloatArray toJava(JNIEnv* env, const std::vector<float>& v) {
     jfloatArray a = env->NewFloatArray(static_cast<jsize>(v.size()));
@@ -301,6 +303,118 @@ Java_com_frequncer_app_NativeAudio_renderDrumLoop(JNIEnv* env, jobject, jobjectA
         res[i] = resampleLinear(s.data(), s.size(), r[i], outRate);
     }
     return toJava(env, renderDrumLoop(res, rowsFrom(env, rows), 16, bars, bpm, outRate));
+}
+
+// ---- Tempo, key, groove, song parts ----
+
+namespace {
+std::vector<float> readFloats(JNIEnv* env, jfloatArray data) {
+    std::vector<float> v(static_cast<size_t>(env->GetArrayLength(data)));
+    if (!v.empty()) env->GetFloatArrayRegion(data, 0, static_cast<jsize>(v.size()), v.data());
+    return v;
+}
+// Tempo as a float array for Kotlin: [bpm, confidence, firstDownbeat, beat times in s...].
+std::vector<float> packTempo(const TempoInfo& t) {
+    std::vector<float> out{t.bpm, t.confidence, static_cast<float>(t.firstDownbeat)};
+    for (double b : t.beats) out.push_back(static_cast<float>(b));
+    return out;
+}
+TempoInfo unpackTempo(const std::vector<float>& v) {
+    TempoInfo t;
+    if (v.size() < 3) return t;
+    t.bpm = v[0];
+    t.confidence = v[1];
+    t.firstDownbeat = static_cast<int>(v[2]);
+    for (size_t i = 3; i < v.size(); ++i) t.beats.push_back(v[i]);
+    if (static_cast<size_t>(t.firstDownbeat) >= t.beats.size()) t.firstDownbeat = 0;
+    return t;
+}
+}  // namespace
+
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_setSampleLoop(JNIEnv*, jobject, jboolean on) {
+    if (!engine) engine = std::make_unique<AudioEngine>();
+    engine->setSampleLoop(on == JNI_TRUE);
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_frequncer_app_NativeAudio_detectTempo(JNIEnv* env, jobject, jfloatArray data, jint sampleRate) {
+    const std::vector<float> x = readFloats(env, data);
+    return toJava(env, packTempo(detectTempo(x.data(), x.size(), sampleRate)));
+}
+
+// [tonic (-1 = none), minor (0/1), confidence]
+JNIEXPORT jfloatArray JNICALL
+Java_com_frequncer_app_NativeAudio_detectKey(JNIEnv* env, jobject, jfloatArray data, jint sampleRate) {
+    const std::vector<float> x = readFloats(env, data);
+    const KeyInfo k = detectKey(x.data(), x.size(), sampleRate);
+    return toJava(env, {static_cast<float>(k.tonic), k.minor ? 1.0f : 0.0f, k.confidence});
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_frequncer_app_NativeAudio_grooveProgress(JNIEnv*, jobject) {
+    return grooveProgress.load();
+}
+
+// The drum groove of a drum track: [groove MIDI (real timing), quantized MIDI,
+// template float[48], pattern int[6], hits per drum int[6]].
+JNIEXPORT jobjectArray JNICALL
+Java_com_frequncer_app_NativeAudio_detectGroove(JNIEnv* env, jobject, jfloatArray data, jint sampleRate,
+                                               jfloat sensitivity, jfloatArray tempoData) {
+    const std::vector<float> x = readFloats(env, data);
+    const TempoInfo tempo = unpackTempo(readFloats(env, tempoData));
+    grooveProgress.store(0.0f);
+    const std::vector<GrooveHit> hits = detectGrooveHits(x.data(), x.size(), sampleRate, sensitivity,
+                                                         [](float p) { grooveProgress.store(0.9f * p); });
+    jobjectArray result = env->NewObjectArray(5, env->FindClass("java/lang/Object"), nullptr);
+    env->SetObjectArrayElement(result, 0, toJavaBytes(env, grooveMidi(hits, tempo, false)));
+    env->SetObjectArrayElement(result, 1, toJavaBytes(env, grooveMidi(hits, tempo, true)));
+    env->SetObjectArrayElement(result, 2, toJava(env, grooveTemplate(hits, tempo)));
+    const std::vector<uint32_t> rows = groovePattern(hits, tempo);
+    std::vector<jint> pattern(rows.begin(), rows.end());
+    std::vector<jint> counts(kExportRows, 0);
+    for (const GrooveHit& h : hits) counts[static_cast<size_t>(std::clamp(h.drum, 0, kExportRows - 1))]++;
+    for (int k = 0; k < 2; ++k) {
+        const std::vector<jint>& v = k == 0 ? pattern : counts;
+        jintArray a = env->NewIntArray(static_cast<jsize>(v.size()));
+        if (a) env->SetIntArrayRegion(a, 0, static_cast<jsize>(v.size()), v.data());
+        env->SetObjectArrayElement(result, 3 + k, a);
+    }
+    grooveProgress.store(1.0f);
+    return result;
+}
+
+// 4 floats per part: start s, end s, label (PartLabel), group.
+JNIEXPORT jfloatArray JNICALL
+Java_com_frequncer_app_NativeAudio_detectSongParts(JNIEnv* env, jobject, jfloatArray data, jint sampleRate,
+                                                  jfloatArray tempoData) {
+    const std::vector<float> x = readFloats(env, data);
+    const TempoInfo tempo = unpackTempo(readFloats(env, tempoData));
+    std::vector<float> out;
+    for (const SongPart& p : detectSongParts(x.data(), x.size(), sampleRate, tempo)) {
+        out.push_back(static_cast<float>(p.start));
+        out.push_back(static_cast<float>(p.end));
+        out.push_back(static_cast<float>(static_cast<int>(p.label)));
+        out.push_back(static_cast<float>(p.group));
+    }
+    return toJava(env, out);
+}
+
+// Sample index of the attack nearest to pos (within maxDistance), or pos.
+JNIEXPORT jint JNICALL
+Java_com_frequncer_app_NativeAudio_nearestAttack(JNIEnv* env, jobject, jfloatArray data, jint sampleRate, jint pos,
+                                                jint maxDistance) {
+    const jsize n = env->GetArrayLength(data);
+    if (n <= 0) return 0;
+    const jint p = std::clamp<jint>(pos, 0, n - 1);
+    // Only the window around pos is needed.
+    const jint from = std::max<jint>(0, p - maxDistance);
+    const jint to = std::min<jint>(n, p + maxDistance);
+    std::vector<float> x(static_cast<size_t>(to - from));
+    if (!x.empty()) env->GetFloatArrayRegion(data, from, to - from, x.data());
+    const size_t at = nearestAttack(x.data(), x.size(), sampleRate, static_cast<size_t>(p - from),
+                                    static_cast<size_t>(maxDistance));
+    return from + static_cast<jint>(at);
 }
 
 }  // extern "C"

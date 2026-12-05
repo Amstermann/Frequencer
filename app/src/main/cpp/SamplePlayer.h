@@ -41,6 +41,10 @@ public:
         if (playing_.load()) restart_.store(true);
     }
 
+    // Looping: at the end locator, play goes on from the start locator instead of stopping.
+    void setLooping(bool on) { looping_.store(on); }
+    bool isLooping() const { return looping_.load(); }
+
     // Current play position as a fraction of the sample, or -1 when not playing.
     float position() const { return positionFrac_.load(); }
 
@@ -68,11 +72,17 @@ public:
             position_ = static_cast<size_t>(from * static_cast<float>(size));
         }
 
-        for (int i = 0; i < numFrames && position_ < end; ++i, ++position_) {
+        const bool loop = looping_.load();
+        const size_t loopStart = std::min(end, static_cast<size_t>(startFrac_.load() * static_cast<float>(size)));
+        for (int i = 0; i < numFrames; ++i, ++position_) {
+            if (position_ >= end) {
+                if (!loop || end <= loopStart) break;
+                position_ = loopStart;
+            }
             const float s = data_[position_];
             for (int c = 0; c < channels; ++c) out[i * channels + c] += s;
         }
-        if (position_ >= end) {
+        if (position_ >= end && !(loop && end > loopStart)) {
             playing_.store(false);
             positionFrac_.store(-1.0f);
         } else {
@@ -86,6 +96,7 @@ private:
     size_t position_ = 0;
     std::atomic<bool> playing_{false};
     std::atomic<bool> restart_{false};
+    std::atomic<bool> looping_{false};
     std::atomic<float> startFrac_{0.0f};
     std::atomic<float> endFrac_{1.0f};
     std::atomic<float> positionFrac_{-1.0f};

@@ -17,6 +17,18 @@ extern const std::array<int, kExportRows> kGmDrumNotes;
 // Mono 16-bit PCM WAV file bytes.
 std::vector<uint8_t> encodeWav16(const float* samples, size_t numSamples, int sampleRate);
 
+// One drum note for writeDrumMidi.
+struct MidiNote {
+    uint32_t tick = 0;
+    int note = 36;
+    int velocity = 100;
+    uint32_t length = 24;
+};
+
+// Standard MIDI file (type 0, `ppq` ticks per quarter, 4/4, tempo `bpm`) with these notes on
+// the drum channel (10). The track ends at endTick.
+std::vector<uint8_t> writeDrumMidi(std::vector<MidiNote> notes, int ppq, float bpm, uint32_t endTick);
+
 // Standard MIDI file (type 0, 96 ticks per quarter) on the drum channel (10): the pattern
 // (bit s of rows[r] = row r plays on 16th step s, `steps` steps per bar) repeated `bars` times.
 std::vector<uint8_t> makeDrumMidi(const std::array<uint32_t, kExportRows>& rows, int steps, int bars, float bpm);

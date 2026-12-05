@@ -10,6 +10,7 @@ add_library(frequncer SHARED
     Analyzer.cpp
     DrumExport.cpp
     DrumKit.cpp
+    MusicInfo.cpp
     AudioEngine.cpp
     StemSeparator.cpp
     jni_bridge.cpp)
