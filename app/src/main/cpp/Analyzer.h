@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <functional>
 #include <vector>
 
 // Finds the hits/notes in a mono sound, measures each one, and sorts it into a sound type.
@@ -39,7 +40,8 @@ struct Chop {
 // drumsOnly: the sound is a drum track (e.g. a drums stem), so every hit is sorted into
 // kick, snare, hi-hat, crash or tom.
 std::vector<Chop> analyzeSound(const float* samples, size_t numSamples, int sampleRate,
-                               float sensitivity, size_t from, size_t to, bool drumsOnly = false);
+                               float sensitivity, size_t from, size_t to, bool drumsOnly = false,
+                               const std::function<void(float)>& progress = nullptr);
 
 // Exposed for tests.
 std::vector<size_t> detectOnsets(const float* samples, size_t numSamples, int sampleRate,

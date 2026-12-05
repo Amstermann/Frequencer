@@ -22,7 +22,8 @@ float median(std::vector<float>& v) {
 }  // namespace
 
 Stems separateStems(const float* samples, size_t numSamples, int sampleRate,
-                    const std::function<void(float)>& progress) {
+                    const std::function<void(float)>& progress,
+                    const std::atomic<bool>* cancel) {
     Stems out;
     if (numSamples == 0 || sampleRate <= 0) return out;
 
@@ -105,6 +106,7 @@ Stems separateStems(const float* samples, size_t numSamples, int sampleRate,
             other[idx] += ot[i].real() * w;
         }
         if (progress && c % 64 == 0) progress(static_cast<float>(c) / static_cast<float>(frames));
+        if (cancel && c % 64 == 0 && cancel->load()) return Stems{};
     }
 
     out.drums.assign(drums.begin() + kN, drums.begin() + kN + static_cast<long>(numSamples));

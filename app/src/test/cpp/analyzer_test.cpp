@@ -142,6 +142,13 @@ int main() {
     std::printf("drums over pad: %zu chops, %d kicks, %d hats\n", mixed.size(), kicks, hats);
     assert(mixed.size() >= 9);  // pad start + 8 hits
 
+    // Progress for the loading bar: starts at 0, only goes up, ends at 1.
+    std::vector<float> seen;
+    analyzeSound(mix.data(), mix.size(), SR, 0.5f, 0, mix.size(), false, [&](float p) { seen.push_back(p); });
+    assert(seen.size() >= 3 && seen.front() == 0.0f && seen.back() == 1.0f);
+    for (size_t i = 1; i < seen.size(); ++i) assert(seen[i] >= seen[i - 1]);
+    std::printf("analyse progress: %zu updates\n", seen.size());
+
     // Silence and empty input.
     std::vector<float> silence(SR, 0.0f);
     assert(analyzeSound(silence.data(), silence.size(), SR, 0.5f, 0, silence.size()).empty());

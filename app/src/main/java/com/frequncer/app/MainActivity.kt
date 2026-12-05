@@ -27,6 +27,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
@@ -130,15 +131,47 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
-    /** False if the user loaded a different sound while stems were being made. */
-    private fun stillCurrent(mix: Sound): Boolean {
-        val cur = sound ?: return false
-        return cur === mix || stems.any { it.second === cur }
+    // Counts sounds loaded (not stem switches), so stems that finish late can tell if the
+    // user has moved on to another sound meanwhile.
+    private var loadId = 0
+    // The sound as loaded (not a stem of it): what "All file" makes stems from.
+    private var baseSound: Sound? = null
+    // Stems from the part between the locators (true) or from the whole file (false).
+    private var stemsFromSelection by mutableStateOf(false)
+    private var analyseProgress by mutableFloatStateOf(0f)
+
+    /**
+     * What the stem buttons work on: the whole loaded file, or with "Selection" on, the part
+     * of the sound on screen between the green and red locators. Null if that is too short.
+     */
+    private fun stemInput(): Pair<String, Sound>? {
+        val s = sound ?: return null
+        if (!stemsFromSelection || (startLoc <= 0f && endLoc >= 1f)) return "Full mix" to (baseSound ?: s)
+        val a = (startLoc * s.samples.size).toInt().coerceIn(0, s.samples.size)
+        val b = (endLoc * s.samples.size).toInt().coerceIn(a, s.samples.size)
+        if (b - a < s.sampleRate / 4) return null
+        val name = "%s %.1f-%.1f s".format(s.name, a.toFloat() / s.sampleRate, b.toFloat() / s.sampleRate)
+        return "Selection" to Sound(name, s.samples.copyOfRange(a, b), s.sampleRate)
+    }
+
+    /** Frees the old stems before making new ones: long sounds need the memory. */
+    private fun dropOldStems() {
+        stems = emptyList()
+        hitMarks = emptyList()
+        hitSource = null
+    }
+
+    private fun stopStems() {
+        NativeAudio.cancelStems()
+        AiStems.cancel()
+        status = "Stopping..."
     }
 
     /** keepStems: switching between stems of the same sound keeps the stem list. */
     private fun useSound(s: Sound, keepStems: Boolean = false) {
         if (!keepStems) {
+            loadId++
+            baseSound = s
             stems = emptyList()
             drumHits = emptyList()
             drumFound = emptyList()
@@ -156,25 +189,37 @@ class MainActivity : ComponentActivity() {
         status = "Loaded ${s.name} (%.1f s, %d Hz)".format(s.seconds, s.sampleRate)
     }
 
-    /** Quick stems (signal processing): drums, bass, other. Sets [stems] if [mix] is still loaded. */
-    private suspend fun makeQuickStems(mix: Sound) {
+    /**
+     * Quick stems (signal processing): drums, bass, other, made from [input] (labelled
+     * [label] in the stem list). Returns false if the user pressed Stop.
+     */
+    private suspend fun makeQuickStems(label: String, input: Sound): Boolean {
         separating = true
         stemProgress = 0f
+        val id = loadId
+        dropOldStems()
         try {
-            val parts = withContext(Dispatchers.Default) { NativeAudio.separateStems(mix.samples, mix.sampleRate) }
-            if (stillCurrent(mix)) stems = listOf("Full mix" to mix) +
-                listOf("Drums", "Bass", "Other").mapIndexed { i, label ->
-                    label to Sound("${mix.name} - $label", parts[i], mix.sampleRate)
+            val parts = withContext(Dispatchers.Default) { NativeAudio.separateStems(input.samples, input.sampleRate) }
+            if (parts.isEmpty() || parts[0].isEmpty()) return false  // stopped
+            if (id == loadId) stems = listOf(label to input) +
+                listOf("Drums", "Bass", "Other").mapIndexed { i, name ->
+                    name to Sound("${input.name} - $name", parts[i], input.sampleRate)
                 }
+            return true
         } finally {
             separating = false
         }
     }
 
-    /** AI stems: drums, bass, other, vocals. Downloads the model the first time. Throws on failure. */
-    private suspend fun makeAiStems(mix: Sound) {
+    /**
+     * AI stems: drums, bass, other, vocals, made from [input]. Downloads the model the first
+     * time. Returns false if the user pressed Stop; throws on failure.
+     */
+    private suspend fun makeAiStems(label: String, input: Sound): Boolean {
         separating = true
         stemProgress = 0f
+        val id = loadId
+        dropOldStems()
         try {
             val ctx = this
             if (!AiStems.isModelReady(ctx)) {
@@ -183,11 +228,16 @@ class MainActivity : ComponentActivity() {
             }
             aiStatus = "AI separating (can take a few minutes)"
             stemProgress = 0f
-            val parts = withContext(Dispatchers.Default) { AiStems.separate(ctx, mix) { stemProgress = it } }
-            if (stillCurrent(mix)) stems = listOf("Full mix" to mix) +
-                AiStems.STEM_NAMES.mapIndexed { i, label ->
-                    label to Sound("${mix.name} - $label", parts[i], AiStems.SAMPLE_RATE)
+            val parts = withContext(Dispatchers.Default) { AiStems.separate(ctx, input) { stemProgress = it } }
+            if (id == loadId) stems = listOf(label to input) +
+                AiStems.STEM_NAMES.mapIndexed { i, name ->
+                    name to Sound("${input.name} - $name", parts[i], AiStems.SAMPLE_RATE)
                 }
+            return true
+        } catch (e: AiStems.StoppedException) {
+            return false
+        } catch (e: OutOfMemoryError) {
+            throw IllegalStateException("not enough memory for a sound this long. Use Selection to do it in parts")
         } finally {
             aiStatus = ""
             separating = false
@@ -358,36 +408,49 @@ class MainActivity : ComponentActivity() {
                     enabled = !recording,
                 ) { Text(if (samplePlaying) "Stop" else "Play") }
 
-                // Stems: quick (signal processing: drums / bass / other) or AI (adds vocals).
-                val mix = stems.firstOrNull()?.second ?: s
+                // Stems: quick (signal processing: drums / bass / other) or AI (adds vocals),
+                // from the whole file or only the part between the green and red locators.
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Stems from:", style = MaterialTheme.typography.bodySmall)
+                    FilterChip(
+                        selected = !stemsFromSelection,
+                        onClick = { stemsFromSelection = false },
+                        label = { Text("All file") },
+                        enabled = !separating,
+                    )
+                    FilterChip(
+                        selected = stemsFromSelection,
+                        onClick = { stemsFromSelection = true },
+                        label = { Text("Selection") },
+                        enabled = !separating,
+                    )
+                }
+                fun startStems(ai: Boolean) {
+                    val input = stemInput()
+                    if (input == null) {
+                        status = "Selection is too short: drag the green and red flags apart"
+                        return
+                    }
+                    status = if (ai) "Making AI stems of ${input.second.name}..." else "Separating ${input.second.name}..."
+                    scope.launch {
+                        status = try {
+                            val done = if (ai) makeAiStems(input.first, input.second) else makeQuickStems(input.first, input.second)
+                            if (!done) "Stopped"
+                            else "${if (ai) "AI stems" else "Stems"} ready: tap one to hear it, analyse it, or chop it"
+                        } catch (e: Throwable) {
+                            "AI stems failed: ${e.message}"
+                        }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(
-                        onClick = {
-                            status = "Separating stems..."
-                            scope.launch {
-                                makeQuickStems(mix)
-                                status = "Stems ready: tap one to hear it, analyse it, or chop it"
-                            }
-                        },
-                        enabled = !recording && !separating,
-                    ) { Text("Quick stems") }
-                    Button(
-                        onClick = {
-                            scope.launch {
-                                try {
-                                    makeAiStems(mix)
-                                    status = "AI stems ready: tap one to hear it, analyse it, or chop it"
-                                } catch (e: Throwable) {
-                                    status = "AI stems failed: ${e.message}"
-                                }
-                            }
-                        },
-                        enabled = !recording && !separating,
-                    ) { Text("AI stems + vocals") }
+                    Button(onClick = { startStems(ai = false) }, enabled = !recording && !separating) { Text("Quick stems") }
+                    Button(onClick = { startStems(ai = true) }, enabled = !recording && !separating) { Text("AI stems + vocals") }
                 }
                 if (separating) {
                     val what = aiStatus.ifEmpty { "Separating" }
                     Text("$what: ${(stemProgress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                    LinearProgressIndicator(progress = { stemProgress }, modifier = Modifier.fillMaxWidth())
+                    OutlinedButton(onClick = { stopStems() }) { Text("Stop") }
                 }
                 LaunchedEffect(separating, aiStatus) {
                     // The quick separator reports progress from C++; the AI path sets it directly.
@@ -425,12 +488,21 @@ class MainActivity : ComponentActivity() {
                         scope.launch {
                             try {
                                 if (stems.none { it.first == "Drums" }) {
-                                    if (AiStems.isModelReady(this@MainActivity)) {
+                                    val input = stemInput()
+                                    if (input == null) {
+                                        status = "Selection is too short: drag the green and red flags apart"
+                                        return@launch
+                                    }
+                                    val done = if (AiStems.isModelReady(this@MainActivity)) {
                                         status = "Making AI stems first..."
-                                        makeAiStems(mix)
+                                        makeAiStems(input.first, input.second)
                                     } else {
                                         status = "Making stems first..."
-                                        makeQuickStems(mix)
+                                        makeQuickStems(input.first, input.second)
+                                    }
+                                    if (!done) {
+                                        status = "Stopped"
+                                        return@launch
                                     }
                                 }
                                 val drums = stems.firstOrNull { it.first == "Drums" }?.second
@@ -483,6 +555,7 @@ class MainActivity : ComponentActivity() {
                 Button(
                     onClick = {
                         analysing = true
+                        analyseProgress = 0f
                         status = "Analysing..."
                         val from = startLoc
                         val to = endLoc
@@ -500,6 +573,16 @@ class MainActivity : ComponentActivity() {
                     },
                     enabled = !recording && !analysing,
                 ) { Text(if (analysing) "Analysing..." else "Analyse") }
+                if (analysing) {
+                    LaunchedEffect(Unit) {
+                        while (true) {
+                            withFrameNanos { }
+                            analyseProgress = NativeAudio.analyzeProgress()
+                        }
+                    }
+                    Text("Analysing: ${(analyseProgress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+                    LinearProgressIndicator(progress = { analyseProgress }, modifier = Modifier.fillMaxWidth())
+                }
 
                 // Found sounds, grouped by type. Tap one to hear it.
                 SoundType.entries.forEach { type ->

@@ -15,6 +15,8 @@
 namespace {
 std::unique_ptr<AudioEngine> engine;
 std::atomic<float> stemProgress{0.0f};
+std::atomic<bool> stemCancel{false};
+std::atomic<float> analyzeProgress{0.0f};
 
 jfloatArray toJava(JNIEnv* env, const std::vector<float>& v) {
     jfloatArray a = env->NewFloatArray(static_cast<jsize>(v.size()));
@@ -94,7 +96,9 @@ Java_com_frequncer_app_NativeAudio_analyze(JNIEnv* env, jobject, jfloatArray dat
     const auto size = static_cast<size_t>(n);
     const auto from = static_cast<size_t>(std::clamp(startFrac, 0.0f, 1.0f) * static_cast<float>(size));
     const auto to = static_cast<size_t>(std::clamp(endFrac, 0.0f, 1.0f) * static_cast<float>(size));
-    const std::vector<Chop> chops = analyzeSound(ptr, size, sampleRate, sensitivity, from, to);
+    analyzeProgress.store(0.0f);
+    const std::vector<Chop> chops = analyzeSound(ptr, size, sampleRate, sensitivity, from, to, false,
+                                                 [](float p) { analyzeProgress.store(p); });
     env->ReleaseFloatArrayElements(data, ptr, JNI_ABORT);
 
     std::vector<jfloat> out;
@@ -114,12 +118,13 @@ Java_com_frequncer_app_NativeAudio_analyze(JNIEnv* env, jobject, jfloatArray dat
 JNIEXPORT jobjectArray JNICALL
 Java_com_frequncer_app_NativeAudio_separateStems(JNIEnv* env, jobject, jfloatArray data, jint sampleRate) {
     stemProgress.store(0.0f);
+    stemCancel.store(false);
     const jsize n = env->GetArrayLength(data);
     jfloat* ptr = env->GetFloatArrayElements(data, nullptr);
     Stems stems;
     if (ptr) {
         stems = separateStems(ptr, static_cast<size_t>(n), sampleRate,
-                              [](float p) { stemProgress.store(p); });
+                              [](float p) { stemProgress.store(p); }, &stemCancel);
         env->ReleaseFloatArrayElements(data, ptr, JNI_ABORT);
     }
     jobjectArray result = env->NewObjectArray(3, env->FindClass("[F"), nullptr);
@@ -128,6 +133,17 @@ Java_com_frequncer_app_NativeAudio_separateStems(JNIEnv* env, jobject, jfloatArr
     env->SetObjectArrayElement(result, 1, toJava(env, stems.bass));
     env->SetObjectArrayElement(result, 2, toJava(env, stems.other));
     return result;
+}
+
+// Stops a running separateStems call: it then returns empty stems.
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_cancelStems(JNIEnv*, jobject) {
+    stemCancel.store(true);
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_frequncer_app_NativeAudio_analyzeProgress(JNIEnv*, jobject) {
+    return analyzeProgress.load();
 }
 
 JNIEXPORT jfloat JNICALL

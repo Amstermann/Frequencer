@@ -283,18 +283,22 @@ void measure(const float* x, int sampleRate, Chop& c, double pitchDelaySec) {
 }  // namespace
 
 std::vector<Chop> analyzeSound(const float* samples, size_t numSamples, int sampleRate,
-                               float sensitivity, size_t from, size_t to, bool drumsOnly) {
+                               float sensitivity, size_t from, size_t to, bool drumsOnly,
+                               const std::function<void(float)>& progress) {
     std::vector<Chop> chops;
     to = std::min(to, numSamples);
     if (from >= to || sampleRate <= 0) return chops;
     const float* x = samples + from;
     const size_t n = to - from;
 
+    if (progress) progress(0.0f);
     const std::vector<size_t> onsets = detectOnsets(x, n, sampleRate, sensitivity);
+    if (progress) progress(0.3f);  // finding the notes is about a third of the work
     float peak = 0;
     for (size_t i = 0; i < n; ++i) peak = std::max(peak, std::fabs(x[i]));
 
     for (size_t i = 0; i < onsets.size(); ++i) {
+        if (progress && i % 8 == 0) progress(0.3f + 0.7f * static_cast<float>(i) / static_cast<float>(onsets.size()));
         Chop c;
         c.start = onsets[i];
         c.end = i + 1 < onsets.size() ? onsets[i + 1] : n;
@@ -319,5 +323,6 @@ std::vector<Chop> analyzeSound(const float* samples, size_t numSamples, int samp
         c.end += from;
         chops.push_back(c);
     }
+    if (progress) progress(1.0f);
     return chops;
 }

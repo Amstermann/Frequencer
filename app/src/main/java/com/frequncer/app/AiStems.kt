@@ -27,12 +27,24 @@ object AiStems {
     private const val OVERLAP = SEGMENT / 4
     val STEM_NAMES = listOf("Drums", "Bass", "Other", "Vocals")
 
+    /** Thrown by [separate] and [downloadModel] when [cancel] was called. */
+    class StoppedException : Exception("Stopped")
+
+    @Volatile
+    private var stopRequested = false
+
+    /** Stops a running download or separation (it throws [StoppedException]). */
+    fun cancel() {
+        stopRequested = true
+    }
+
     fun modelFile(context: Context) = File(context.filesDir, MODEL_FILE)
 
     fun isModelReady(context: Context) = modelFile(context).let { it.exists() && it.length() > MIN_MODEL_BYTES }
 
     /** Downloads the model. onProgress gets 0..1. Throws on failure. */
     fun downloadModel(context: Context, onProgress: (Float) -> Unit) {
+        stopRequested = false
         val target = modelFile(context)
         val part = File(context.filesDir, "$MODEL_FILE.part")
         val conn = URL(MODEL_URL).openConnection() as HttpURLConnection
@@ -49,6 +61,7 @@ object AiStems {
                     val buf = ByteArray(1 shl 16)
                     var done = 0L
                     while (true) {
+                        if (stopRequested) throw StoppedException()
                         val n = input.read(buf)
                         if (n < 0) break
                         output.write(buf, 0, n)
@@ -70,18 +83,19 @@ object AiStems {
      * Slow (roughly real time or slower on a phone): call off the main thread.
      */
     fun separate(context: Context, sound: Sound, onProgress: (Float) -> Unit): List<FloatArray> {
+        stopRequested = false
         val mono = resample(sound.samples, sound.sampleRate, SAMPLE_RATE)
         val n = mono.size
         val stride = SEGMENT - OVERLAP
         val chunks = maxOf(1, (n + stride - 1) / stride)
 
         // Each chunk is faded in/out over the overlap and the sum is divided by the
-        // summed fade weights, so chunk joins are seamless.
+        // summed fade weights, so chunk joins are seamless. (The weights are worked out at
+        // the end instead of kept in a full-length array: long sounds need the memory.)
         val window = FloatArray(SEGMENT) { i ->
             min(1f, min((i + 1).toFloat() / OVERLAP, (SEGMENT - i).toFloat() / OVERLAP))
         }
         val out = Array(4) { FloatArray(n) }
-        val weight = FloatArray(n)
         val input = FloatArray(2 * SEGMENT)
 
         val env = OrtEnvironment.getEnvironment()
@@ -91,6 +105,7 @@ object AiStems {
         }
         env.createSession(modelFile(context).absolutePath, options).use { session ->
             for (c in 0 until chunks) {
+                if (stopRequested) throw StoppedException()
                 val start = c * stride
                 val len = min(SEGMENT, n - start)
                 if (len <= 0) break
@@ -113,11 +128,21 @@ object AiStems {
                         }
                     }
                 }
-                for (i in 0 until len) weight[start + i] += window[i]
                 onProgress((c + 1).toFloat() / chunks)
             }
         }
-        for (s in 0 until 4) for (i in 0 until n) out[s][i] /= maxOf(weight[i], 1e-8f)
+        for (i in 0 until n) {
+            // Chunks covering sample i: at most a few around i / stride.
+            var w = 0f
+            var c = maxOf(0, (i - SEGMENT) / stride)
+            while (c * stride <= i && c < chunks) {
+                val off = i - c * stride
+                if (off < SEGMENT && c * stride + off < n) w += window[off]
+                c++
+            }
+            val inv = 1f / maxOf(w, 1e-8f)
+            for (s in 0 until 4) out[s][i] *= inv
+        }
         return out.toList()
     }
 

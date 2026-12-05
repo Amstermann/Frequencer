@@ -1,5 +1,6 @@
 // Desktop test for StemSeparator.
 // Build: g++ -std=c++17 -O2 -I app/src/main/cpp app/src/test/cpp/stem_separator_test.cpp app/src/main/cpp/StemSeparator.cpp
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -71,6 +72,15 @@ int main() {
     }
 
     assert(separateStems(nullptr, 0, SR).drums.empty());
+    // Stop: once cancel is set the separation gives up and returns empty stems.
+    std::atomic<bool> cancel{false};
+    float last = 0;
+    const Stems stopped = separateStems(mix.data(), mix.size(), SR, [&](float p) {
+        last = p;
+        if (p > 0.2f) cancel.store(true);
+    }, &cancel);
+    assert(stopped.drums.empty() && stopped.bass.empty() && stopped.other.empty() && last < 0.6f);
+    std::puts("stop works");
     std::puts("StemSeparator tests passed");
     return 0;
 }

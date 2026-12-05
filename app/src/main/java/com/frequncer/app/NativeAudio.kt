@@ -61,6 +61,12 @@ object NativeAudio {
     /** Splits a mono sound into [drums, bass, other]. Slow: call off the main thread. */
     external fun separateStems(samples: FloatArray, sampleRate: Int): Array<FloatArray>
 
+    /** Stops a running separateStems call; it then returns empty arrays. */
+    external fun cancelStems()
+
+    /** Progress (0..1) of the running analyze call. */
+    external fun analyzeProgress(): Float
+
     /** Progress (0..1) of the running separateStems call. */
     external fun stemProgress(): Float
 
