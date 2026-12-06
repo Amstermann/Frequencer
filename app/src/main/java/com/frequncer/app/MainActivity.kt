@@ -1632,61 +1632,99 @@ class MainActivity : ComponentActivity() {
 
         }
 
-        // Export menu for this sound.
+        // F8 / E4: tick several and export them together, or the arrow saves one now.
         if (page == Page.EXPORT) {
-        Text("Export", style = MaterialTheme.typography.titleSmall)
-        fun export(label: String, block: () -> String) {
-            status = "$label..."
-            scope.launch {
-                status = try {
-                    "$label: saved to ${withContext(Dispatchers.IO) { block() }}"
-                } catch (e: Throwable) {
-                    "$label failed: ${e.message}"
-                }
-            }
-        }
         val base = s.name.substringBeforeLast('.').take(40)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedButton(onClick = {
+        var drumBars by remember { mutableIntStateOf(1) }
+        var ticked by remember { mutableStateOf(setOf(0)) }
+        var exporting by remember { mutableStateOf(false) }
+        class Item(val name: String, val about: String, val ready: Boolean, val run: () -> String)
+        val g = groove
+        val gName = g?.let { "${it.source.substringBeforeLast('.').take(40)} ${it.bpm.toInt()}bpm" }
+        val items = listOf(
+            Item("Audio between flags", "WAV of the part you picked", true) {
                 val a = (startLoc * s.samples.size).toInt().coerceIn(0, s.samples.size)
                 val b = (endLoc * s.samples.size).toInt().coerceIn(a, s.samples.size)
-                val part = s.samples.copyOfRange(a, b)
-                export("Audio between the flags") {
-                    library.export("$base loop ${stamp()}.wav", "audio/wav", NativeAudio.encodeWav(part, s.sampleRate))
-                }
-            }) { Text("Audio (between flags)") }
-            groove?.let { g ->
-                val name = "${g.source.substringBeforeLast('.').take(40)} ${g.bpm.toInt()}bpm"
-                OutlinedButton(onClick = {
-                    export("Groove MIDI") { library.export("$name groove ${stamp()}.mid", "audio/midi", g.midi) }
-                }) { Text("Groove MIDI") }
-                OutlinedButton(onClick = {
-                    export("Straight MIDI") { library.export("$name straight ${stamp()}.mid", "audio/midi", g.midiQuantized) }
-                }) { Text("Straight MIDI") }
-                OutlinedButton(onClick = {
-                    export("Groove template") {
-                        library.export("$name groove ${stamp()}.json", "application/json", g.templateJson().toByteArray())
+                library.export("$base loop ${stamp()}.wav", "audio/wav", NativeAudio.encodeWav(s.samples.copyOfRange(a, b), s.sampleRate))
+            },
+            Item("Groove MIDI", if (g != null) "Notes with the song's timing feel" else "Find the groove on the Drums page first", g != null) {
+                library.export("$gName groove ${stamp()}.mid", "audio/midi", g!!.midi)
+            },
+            Item("Straight MIDI", if (g != null) "Notes right on the grid" else "Find the groove on the Drums page first", g != null) {
+                library.export("$gName straight ${stamp()}.mid", "audio/midi", g!!.midiQuantized)
+            },
+            Item("Groove template", if (g != null) "Timing and velocity only" else "Find the groove on the Drums page first", g != null) {
+                library.export("$gName groove ${stamp()}.json", "application/json", g!!.templateJson().toByteArray())
+            },
+            Item("MIDI loop", "Drum machine pattern, $drumBars bar", true) { drumMachine.exportMidi(drumBars) },
+            Item("WAV loop", "Drum machine as audio, $drumBars bar", drumMachine.kit.any { it != null }) { drumMachine.exportAudio(drumBars) },
+            Item("Sample pack", "My sounds as a zip", true) {
+                library.exportPack("Frequncer pack " + java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date()))
+            },
+        )
+        fun runExports(which: List<Item>) {
+            exporting = true
+            status = "Exporting ${which.size} file${if (which.size == 1) "" else "s"}..."
+            scope.launch {
+                val results = which.map { item ->
+                    try {
+                        "${item.name}: ${withContext(Dispatchers.IO) { item.run() }}"
+                    } catch (e: Throwable) {
+                        "${item.name} failed: ${e.message}"
                     }
-                }) { Text("Groove template") }
-                OutlinedButton(onClick = {
-                    drumMachine.edit("Groove to drum machine") { drumMachine.useGroove(g) }
-                    status = "The groove's pattern, tempo and feel are in the drum machine"
-                }) { Text("Groove to drum machine") }
+                }
+                status = results.joinToString("\n")
+                exporting = false
             }
         }
-        groove?.let { g ->
-            Text(
-                "Groove: ${g.bpm.toInt()} BPM, ${g.summary}" +
-                    if (g.swingMs > 3f) ", off-beats %.0f ms late (swing)".format(g.swingMs) else "",
-                style = MaterialTheme.typography.bodySmall,
-            )
+        Text("Tick several and export them together, or use the arrow to save one now.", style = MaterialTheme.typography.bodySmall)
+        items.forEachIndexed { i, item ->
+            val on = i in ticked && item.ready
+            val accent = MaterialTheme.colorScheme.primary
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    Modifier.size(28.dp).clip(RoundedCornerShape(7.dp))
+                        .border(2.dp, if (on) accent else LocalAppColors.current.muted, RoundedCornerShape(7.dp))
+                        .background(if (on) accent else Color.Transparent)
+                        .clickable(enabled = item.ready) { ticked = if (i in ticked) ticked - i else ticked + i },
+                    contentAlignment = Alignment.Center,
+                ) { if (on) Text("✓", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold) }
+                Column(Modifier.weight(1f)) {
+                    Text(item.name, fontWeight = FontWeight.Bold, fontSize = 13.sp,
+                        color = if (item.ready) MaterialTheme.colorScheme.onSurface else LocalAppColors.current.muted)
+                    Text(item.about, fontSize = 11.sp, color = LocalAppColors.current.muted)
+                }
+                Box(
+                    Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(LocalAppColors.current.surface2)
+                        .clickable(enabled = item.ready && !exporting) { runExports(listOf(item)) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    androidx.compose.material3.Icon(Icons.of(Icons.EXPORT), contentDescription = "Save ${item.name} now",
+                        tint = if (item.ready) MaterialTheme.colorScheme.onSurface else LocalAppColors.current.muted, modifier = Modifier.size(18.dp))
+                }
+            }
         }
-        Text(
-            "Groove MIDI keeps the real timing and loudness; straight MIDI is on the 16th grid. " +
-                "Files go to Music/Frequncer. The drum machine pattern exports from the Drums page.",
-            style = MaterialTheme.typography.bodySmall,
-            color = Color.Gray,
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Drum loop bars:", style = MaterialTheme.typography.bodySmall)
+            listOf(1, 2, 4).forEach { b -> FilterChip(selected = drumBars == b, onClick = { drumBars = b }, label = { Text("$b") }) }
+        }
+        val chosen = items.filterIndexed { i, it -> i in ticked && it.ready }
+        Button(
+            onClick = { runExports(chosen) },
+            enabled = chosen.isNotEmpty() && !exporting,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (exporting) "Exporting..." else "Export ${chosen.size} file${if (chosen.size == 1) "" else "s"}") }
+        g?.let {
+            OutlinedButton(onClick = {
+                drumMachine.edit("Groove to drum machine") { drumMachine.useGroove(it) }
+                status = "The groove's pattern, tempo and feel are in the drum machine"
+            }) { Text("Groove to drum machine") }
+        }
+        Text("Saves to Music/Frequncer (zips to Download/Frequncer).", style = MaterialTheme.typography.bodySmall, color = LocalAppColors.current.muted)
         }
     }
 
