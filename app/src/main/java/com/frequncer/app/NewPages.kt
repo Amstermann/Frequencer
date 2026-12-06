@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -328,8 +329,11 @@ data class FxState(
 
 @Composable
 private fun XYPad(label: String, pad: PadState, color: Color, onMove: (Float, Float) -> Unit, onAxis: (Boolean) -> Unit) {
-    val bg = MaterialTheme.colorScheme.surfaceVariant
-    val grid = LocalAppColors.current.line
+    // Lighter than the page on a dark theme, darker on a light one, with clear grid lines.
+    val surface = MaterialTheme.colorScheme.surfaceVariant
+    val dark = surface.luminance() < .5f
+    val bg = androidx.compose.ui.graphics.lerp(surface, if (dark) Color.White else Color.Black, if (dark) .12f else .08f)
+    val grid = MaterialTheme.colorScheme.onSurface.copy(alpha = if (dark) .4f else .35f)
     val move by rememberUpdatedState(onMove)
     BoxWithConstraints(Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(12.dp)).background(bg)
         .pointerInput(Unit) {
@@ -343,8 +347,9 @@ private fun XYPad(label: String, pad: PadState, color: Color, onMove: (Float, Fl
         }) {
         Canvas(Modifier.matchParentSize()) {
             for (i in 1..3) {
-                drawLine(grid, Offset(size.width * i / 4, 0f), Offset(size.width * i / 4, size.height))
-                drawLine(grid, Offset(0f, size.height * i / 4), Offset(size.width, size.height * i / 4))
+                val w = if (i == 2) 3f else 2f  // the middle lines a little stronger
+                drawLine(grid, Offset(size.width * i / 4, 0f), Offset(size.width * i / 4, size.height), w)
+                drawLine(grid, Offset(0f, size.height * i / 4), Offset(size.width, size.height * i / 4), w)
             }
             drawCircle(color, 15.dp.toPx(), Offset(pad.x * size.width, pad.y * size.height))
         }
