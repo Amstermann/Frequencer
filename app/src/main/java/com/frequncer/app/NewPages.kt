@@ -212,19 +212,37 @@ val EFFECTS = listOf(
     "Gate", "Filter", "Cutter", "Reverse", "Doubler", "Talkbox", "Vibroflanger", "Compressor", "Distortion",
 )
 
+/** One XY pad: the effect on each axis and where the dot is (0..1; y grows downwards). */
+data class PadState(val xFx: String, val yFx: String, val x: Float = .5f, val y: Float = .5f)
+
+/** Everything on the FX page. */
+data class FxState(
+    val noiseOn: Boolean = false,
+    val noise: Float = .45f,
+    val xyMode: Boolean = false,
+    val chain: List<FxSlot> = emptyList(),
+    val pads: List<PadState> = listOf(PadState("Filter", "Reverb", .2f, .7f), PadState("Delay", "Stutter", .2f, .8f)),
+) {
+    /** The effects to render, in order: the chain, or in XY mode each pad's two axes. */
+    val slots: List<FxSlot>
+        get() = if (xyMode) pads.flatMap { listOf(FxSlot(it.xFx, it.x), FxSlot(it.yFx, 1f - it.y)) } else chain
+    val noiseAmount: Float get() = if (noiseOn) noise else 0f
+    val isEmpty: Boolean get() = noiseAmount == 0f && slots.all { it.amount == 0f }
+}
+
 @Composable
-private fun XYPad(label: String, x: String, y: String, color: Color) {
-    var pos by remember { mutableStateOf(Offset(.6f, .3f)) }
+private fun XYPad(label: String, pad: PadState, color: Color, onMove: (Float, Float) -> Unit, onAxis: (Boolean) -> Unit) {
     val bg = MaterialTheme.colorScheme.surfaceVariant
     val grid = LocalAppColors.current.line
-    BoxWithConstraints(Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(12.dp)).background(bg)
+    val move by rememberUpdatedState(onMove)
+    BoxWithConstraints(Modifier.fillMaxWidth().height(160.dp).clip(RoundedCornerShape(12.dp)).background(bg)
         .pointerInput(Unit) {
-            detectTapGestures { pos = Offset(it.x / size.width, it.y / size.height) }
+            detectTapGestures { move((it.x / size.width).coerceIn(0f, 1f), (it.y / size.height).coerceIn(0f, 1f)) }
         }
         .pointerInput(Unit) {
             detectDragGestures { change, _ ->
                 change.consume()
-                pos = Offset((change.position.x / size.width).coerceIn(0f, 1f), (change.position.y / size.height).coerceIn(0f, 1f))
+                move((change.position.x / size.width).coerceIn(0f, 1f), (change.position.y / size.height).coerceIn(0f, 1f))
             }
         }) {
         Canvas(Modifier.matchParentSize()) {
@@ -232,55 +250,79 @@ private fun XYPad(label: String, x: String, y: String, color: Color) {
                 drawLine(grid, Offset(size.width * i / 4, 0f), Offset(size.width * i / 4, size.height))
                 drawLine(grid, Offset(0f, size.height * i / 4), Offset(size.width, size.height * i / 4))
             }
-            drawCircle(color, 15.dp.toPx(), Offset(pos.x * size.width, pos.y * size.height))
+            drawCircle(color, 15.dp.toPx(), Offset(pad.x * size.width, pad.y * size.height))
         }
         Text(label, color = color, fontWeight = FontWeight.ExtraBold, fontSize = 11.sp, modifier = Modifier.padding(8.dp))
-        Text("X: $x", fontSize = 10.sp, color = LocalAppColors.current.muted, modifier = Modifier.align(Alignment.BottomStart).padding(8.dp))
-        Text("Y: $y", fontSize = 10.sp, color = LocalAppColors.current.muted, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp))
+        // Tap an axis label to put the chosen square's effect there.
+        Text("X: ${pad.xFx} ${(pad.x * 100).roundToInt()}%", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.align(Alignment.BottomStart).clickable { onAxis(true) }.padding(8.dp))
+        Text("Y: ${pad.yFx} ${((1 - pad.y) * 100).roundToInt()}%", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.align(Alignment.TopEnd).clickable { onAxis(false) }.padding(8.dp))
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun FxPage() {
-    var xy by remember { mutableStateOf(false) }
-    var noise by remember { mutableFloatStateOf(.45f) }
-    val chain = remember { mutableStateOf(listOf("Filter", "Doubler", "Delay", "Reverb")) }
+fun FxPage(state: FxState, hasSound: Boolean, busy: Boolean, onState: (FxState) -> Unit) {
+    var picked by remember { mutableStateOf<String?>(null) }
     PageTitle("Effects")
-    ComingNote("Preview: noise reduction and the 18 effects arrive in step 3. You can try the layout now.")
+    if (!hasSound) ComingNote("Load or record a sound on the Sound page first. Effects play on it straight away.")
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(onClick = {}, enabled = false) { Text("Noise reduction", fontSize = 12.sp) }
-        Slider(value = noise, onValueChange = { noise = it }, modifier = Modifier.weight(1f))
-        Text("${(noise * 100).roundToInt()}%", fontSize = 12.sp)
+        FilterChip(selected = state.noiseOn, onClick = { onState(state.copy(noiseOn = !state.noiseOn)) }, label = { Text("Noise reduction", fontSize = 12.sp) })
+        Slider(value = state.noise, onValueChange = { onState(state.copy(noise = it)) }, modifier = Modifier.weight(1f))
+        Text("${(state.noise * 100).roundToInt()}%", fontSize = 12.sp)
     }
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        FilterChip(selected = !xy, onClick = { xy = false }, label = { Text("Chain") })
-        FilterChip(selected = xy, onClick = { xy = true }, label = { Text("2 XY pads") })
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        FilterChip(selected = !state.xyMode, onClick = { onState(state.copy(xyMode = false)) }, label = { Text("Chain") })
+        FilterChip(selected = state.xyMode, onClick = { onState(state.copy(xyMode = true)) }, label = { Text("2 XY pads") })
+        if (busy) Text("Rendering...", fontSize = 12.sp, color = LocalAppColors.current.muted)
     }
-    if (!xy) {
-        chain.value.forEach { fx ->
+    if (!state.xyMode) {
+        if (state.chain.isEmpty()) Text("Add effects below. They play in order, top to bottom.", fontSize = 12.sp, color = LocalAppColors.current.muted)
+        state.chain.forEachIndexed { i, slot ->
             Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(fx, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(slot.name, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("${(slot.amount * 100).roundToInt()}%", fontSize = 12.sp, modifier = Modifier.padding(end = 8.dp))
+                    if (i > 0) Text("▲", fontSize = 14.sp, modifier = Modifier.clickable {
+                        onState(state.copy(chain = state.chain.toMutableList().also { c -> c.add(i - 1, c.removeAt(i)) }))
+                    }.padding(4.dp))
                     Text("Remove", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.clickable { chain.value = chain.value - fx }.padding(4.dp))
+                        modifier = Modifier.clickable { onState(state.copy(chain = state.chain.filterIndexed { k, _ -> k != i })) }.padding(4.dp))
                 }
-                var a by remember(fx) { mutableFloatStateOf(.5f) }
-                Slider(value = a, onValueChange = { a = it })
+                Slider(value = slot.amount, onValueChange = { v ->
+                    onState(state.copy(chain = state.chain.toMutableList().also { c -> c[i] = slot.copy(amount = v) }))
+                })
             }
         }
         Text("Add an effect", fontSize = 12.sp, color = LocalAppColors.current.muted)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            EFFECTS.filter { it !in chain.value }.forEach { fx ->
-                FilterChip(selected = false, onClick = { chain.value = chain.value + fx }, label = { Text("+ $fx", fontSize = 11.sp) })
+            EFFECTS.filter { fx -> state.chain.none { it.name == fx } }.forEach { fx ->
+                FilterChip(selected = false, onClick = { onState(state.copy(chain = state.chain + FxSlot(fx))) }, label = { Text("+ $fx", fontSize = 11.sp) })
             }
         }
     } else {
-        XYPad("Pad 1", "Filter", "Reverb", MaterialTheme.colorScheme.primary)
-        XYPad("Pad 2", "Delay", "Stutter", Color(0xFF56C2D6))
-        Text("Tap a square, then tap X or Y on a pad to put it there", fontSize = 11.sp, color = LocalAppColors.current.muted)
+        val colours = listOf(MaterialTheme.colorScheme.primary, Color(0xFF56C2D6))
+        state.pads.forEachIndexed { k, pad ->
+            XYPad("Pad ${k + 1}", pad, colours[k], { x, y ->
+                onState(state.copy(pads = state.pads.toMutableList().also { it[k] = pad.copy(x = x, y = y) }))
+            }) { isX ->
+                val fx = picked ?: return@XYPad
+                onState(state.copy(pads = state.pads.toMutableList().also { it[k] = if (isX) pad.copy(xFx = fx) else pad.copy(yFx = fx) }))
+                picked = null
+            }
+        }
+        Text(if (picked == null) "Tap a square, then tap X or Y on a pad to put it there." else "Now tap X or Y on a pad for $picked.",
+            fontSize = 11.sp, color = LocalAppColors.current.muted)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            EFFECTS.forEach { fx -> FilterChip(selected = fx in listOf("Filter", "Reverb", "Delay", "Stutter"), onClick = {}, label = { Text(fx, fontSize = 11.sp) }) }
+            val used = state.pads.flatMap { listOf(it.xFx, it.yFx) }
+            EFFECTS.forEach { fx ->
+                FilterChip(selected = fx == picked || (picked == null && fx in used), onClick = { picked = if (picked == fx) null else fx }, label = { Text(fx, fontSize = 11.sp) })
+            }
         }
     }
+    if (!state.isEmpty) {
+        OutlinedButton(onClick = { onState(FxState(pads = state.pads, xyMode = state.xyMode)) }) { Text("All effects off") }
+    }
+    Text("Play hears the effects. Save on the Sound page keeps them.", fontSize = 11.sp, color = LocalAppColors.current.muted)
 }

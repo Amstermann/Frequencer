@@ -165,6 +165,12 @@ class MainActivity : ComponentActivity() {
     private var editFile by mutableStateOf<java.io.File?>(null)
     private var editStarsVersion by mutableIntStateOf(0)
     private var editJob: Job? = null
+    // FX page: its settings, the sound they apply to and the result on screen.
+    private var fxState by mutableStateOf(FxState())
+    private var fxSource: Sound? = null
+    private var fxResult: Sound? = null
+    private var fxJob: Job? = null
+    private var fxBusy by mutableStateOf(false)
     // Tempo / key detection switches, and the results for the sound they were found in.
     private var tempoOn by mutableStateOf(true)
     private var keyOn by mutableStateOf(true)
@@ -682,6 +688,37 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Renders the FX page's noise reduction and effects onto the sound and plays the result. */
+    private fun applyFx(st: FxState) {
+        fxState = st
+        val cur = sound ?: return
+        val base = if (fxResult != null && cur === fxResult) fxSource ?: cur else cur
+        fxSource = base
+        val bpm = metronomeBpm()
+        fxJob?.cancel()
+        fxJob = uiScope.launch {
+            delay(200)
+            fxBusy = true
+            try {
+                val data = withContext(Dispatchers.Default) {
+                    if (st.isEmpty) base.samples else Fx.chain(base.samples, base.sampleRate, bpm, st.noiseAmount, st.slots)
+                }
+                val result = if (st.isEmpty) base else Sound("${base.name} (fx)", data, base.sampleRate)
+                val wasPlaying = samplePlaying
+                NativeAudio.stopSample()
+                NativeAudio.loadSample(result.samples, result.sampleRate)
+                NativeAudio.setSampleRange(startLoc, endLoc)
+                NativeAudio.setSampleLoop(loopOn)
+                NativeAudio.setSampleCue(cue)
+                fxResult = result
+                sound = result
+                if (wasPlaying) NativeAudio.playSample()
+            } finally {
+                fxBusy = false
+            }
+        }
+    }
+
     /** Tap tempo: the average of the last taps (a pause over 2 s starts again). */
     private fun tapTempo() {
         val now = android.os.SystemClock.uptimeMillis()
@@ -865,7 +902,7 @@ class MainActivity : ComponentActivity() {
                         }
                         when (page) {
                             Page.HOME -> HomePage()
-                            Page.FX -> FxPage()
+                            Page.FX -> FxPage(fxState, sound != null, fxBusy) { applyFx(it) }
                             Page.SOUNDS -> {
                                 Text("My sounds", style = MaterialTheme.typography.headlineSmall)
                                 MySoundsScreen(library, drumMachine, onOpen = { f ->
