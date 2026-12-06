@@ -72,7 +72,8 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
 
     /** Tempo in half BPM steps. */
     val bpm: Float get() = Math.round((70 + tempo * 110) * 2) / 2f
-    val bpmLabel: String get() = if (bpm % 1f == 0f) "${bpm.toInt()}" else "%.1f".format(bpm)
+    /** Always one decimal ("120.0", "120.5") so the label keeps its length. */
+    val bpmLabel: String get() = "%.1f".format(bpm)
     /** Home arrows: false = Nudge (DJ-style, hold to push the beat), true = Tempo (0.5 BPM a tap). */
     var arrowsTempo by mutableStateOf(false)
 

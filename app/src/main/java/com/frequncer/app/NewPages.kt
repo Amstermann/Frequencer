@@ -213,7 +213,11 @@ fun Dial(label: String, value: Float, onChange: (Float) -> Unit, valueText: Stri
             drawLine(cs.onSurface, center, Offset(center.x + (r * .55f * cos(a)).toFloat(), center.y + (r * .55f * sin(a)).toFloat()), sw * .7f)
         }
         Text(label, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-        Text(valueText, fontSize = 11.sp, color = LocalAppColors.current.muted)
+        // Fixed width, centred, same-width digits: the value stays put as it changes.
+        Text(valueText, fontSize = 11.sp, color = LocalAppColors.current.muted, maxLines = 1,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+            modifier = Modifier.width((size + 24).dp))
     }
 }
 
