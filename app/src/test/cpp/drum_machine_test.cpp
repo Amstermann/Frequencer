@@ -202,6 +202,17 @@ void testNudge() {
     seq.process(200, 1000, [&](int f, int) { at.push_back(200 + f); });
     assert(at.size() == 4 && at[0] == 0 && at[1] == 145 && at[2] == 260 && at[3] == 385);
     std::puts("nudge moves the beat later and earlier");
+    // Bend 2x: steps come twice as often while held, then back to normal.
+    StepSequencer b;
+    b.setBpm(120);
+    b.play();
+    std::vector<int> bt;
+    b.setBend(2.0f);
+    b.process(130, 1000, [&](int f, int) { bt.push_back(f); });
+    b.setBend(1.0f);
+    b.process(200, 1000, [&](int f, int) { bt.push_back(130 + f); });
+    assert(bt.size() == 5 && bt[1] == 62 && bt[2] == 125 && bt[3] == 187 && bt[4] == 312);
+    std::puts("bend speeds the beat up while held");
 }
 }  // namespace
 

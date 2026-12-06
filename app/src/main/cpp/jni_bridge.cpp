@@ -346,6 +346,16 @@ Java_com_frequncer_app_NativeAudio_seqNudge(JNIEnv*, jobject, jfloat ms) {
     if (engine) engine->sequencer().nudge(ms);
 }
 
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_seqSetBend(JNIEnv*, jobject, jfloat f) {
+    if (engine) engine->sequencer().setBend(f);
+}
+
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_setMetronomeVolume(JNIEnv*, jobject, jfloat v) {
+    if (engine) engine->setMetronomeVolume(v);
+}
+
 JNIEXPORT jint JNICALL
 Java_com_frequncer_app_NativeAudio_seqCurrentStep(JNIEnv*, jobject) {
     return engine ? engine->sequencer().currentStep() : -1;

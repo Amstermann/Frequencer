@@ -26,6 +26,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -286,13 +288,17 @@ fun HomePage(home: HomeBeats, dm: DrumMachine, onStatus: (String) -> Unit) {
             home.hits > .55f -> "Busier ${((home.hits - .5f) * 200).roundToInt()}%"
             else -> "As the mood"
         }, size = 80)
-        Dial("Tempo", home.tempo, { home.tempo = it }, "${home.bpm} BPM", size = 80)
+        Dial("Tempo", home.tempo, { home.tempo = it }, "${home.bpmLabel} BPM", size = 80)
     }
-    // Nudge the beat earlier or later, 10 ms a tap, to line it up with other music.
+    // Arrows: Nudge (hold to push the beat back or ahead, like a DJ jog wheel, to line it up
+    // with other music) or Tempo (0.5 BPM a tap).
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        OutlinedButton(onClick = { NativeAudio.seqNudge(-10f) }, modifier = Modifier.weight(1f)) { Text("◀ Earlier") }
-        Text("Nudge", style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = { NativeAudio.seqNudge(10f) }, modifier = Modifier.weight(1f)) { Text("Later ▶") }
+        NudgeArrow("◀", home.arrowsTempo, bend = .94f, onTempo = { home.stepBpm(-.5f) }, modifier = Modifier.weight(1f))
+        val app = LocalAppColors.current
+        Text("Nudge", style = MaterialTheme.typography.bodySmall, color = if (home.arrowsTempo) app.muted else MaterialTheme.colorScheme.primary)
+        Switch(checked = home.arrowsTempo, onCheckedChange = { home.arrowsTempo = it })
+        Text("Tempo", style = MaterialTheme.typography.bodySmall, color = if (home.arrowsTempo) MaterialTheme.colorScheme.primary else app.muted)
+        NudgeArrow("▶", home.arrowsTempo, bend = 1.06f, onTempo = { home.stepBpm(.5f) }, modifier = Modifier.weight(1f))
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Use my sounds", modifier = Modifier.weight(1f))
@@ -376,6 +382,30 @@ fun EditPage(
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         DrumType.SHOWN.forEach { t -> FilterChip(selected = cat == t, onClick = { onCat(t) }, label = { Text(t.label, color = Color(t.color)) }) }
     }
+}
+
+/** One Home arrow: in Tempo mode a tap changes the tempo; in Nudge mode holding it bends the beat. */
+@Composable
+private fun NudgeArrow(label: String, tempoMode: Boolean, bend: Float, onTempo: () -> Unit, modifier: Modifier) {
+    val source = remember { MutableInteractionSource() }
+    val pressed by source.collectIsPressedAsState()
+    LaunchedEffect(pressed, tempoMode) {
+        if (pressed || tempoMode) NativeAudio.seqSetBend(if (pressed && !tempoMode) bend else 1f)
+        else NativeAudio.seqSetBend(1f)
+    }
+    OutlinedButton(onClick = { if (tempoMode) onTempo() }, interactionSource = source, modifier = modifier) { Text(label) }
+}
+
+/** Settings: light or dark, the colour scheme, and how loud the metronome clicks. */
+@Composable
+fun SettingsPage(dark: Boolean, onDark: (Boolean) -> Unit, scheme: Int, onScheme: (Int) -> Unit, click: Float, onClick: (Float) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Dark theme", modifier = Modifier.weight(1f))
+        Switch(checked = dark, onCheckedChange = onDark)
+    }
+    LabeledSlider("Metronome click", click, onClick, "${(click * 100).roundToInt()}%")
+    Text("Colour scheme", style = MaterialTheme.typography.titleSmall)
+    SchemeList(scheme, dark, onScheme)
 }
 
 /** The sources with their own FX switch; same order as the audio engine's sends. */

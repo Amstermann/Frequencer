@@ -74,6 +74,10 @@ object NativeAudio {
     external fun seqStop()
     /** Moves the drum beat [ms] later (negative: earlier), to line it up with other music. */
     external fun seqNudge(ms: Float)
+    /** DJ-style nudge: the beat plays [f] times as fast while held (1 = normal). */
+    external fun seqSetBend(f: Float)
+    /** Click loudness, 0..2 (1 = normal). */
+    external fun setMetronomeVolume(v: Float)
     /** Step being heard now, or -1 when stopped. */
     /**
      * Groove feel for the drum machine: [offsetsMs] = timing of each of the 16 steps (late > 0),

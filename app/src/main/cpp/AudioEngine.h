@@ -56,6 +56,7 @@ public:
     }
 
     void setMetronome(bool on, float bpm) { metro_.set(on, bpm); }
+    void setMetronomeVolume(float v) { metro_.setVolume(v); }
 
     // Drum machine: plays the kit pads from a 16-step pattern.
     StepSequencer& sequencer() { return seq_; }

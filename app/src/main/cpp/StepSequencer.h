@@ -68,6 +68,9 @@ public:
         current_.store(-1);
     }
     bool isPlaying() const { return playing_.load(); }
+    // Like a DJ's jog wheel: plays faster (>1) or slower (<1) while held, so the beat drifts
+    // ahead or behind; 1 = normal.
+    void setBend(float f) { bend_.store(std::clamp(f, 0.5f, 2.0f)); }
     // Moves the beat [ms] later (or earlier when negative) from the next buffer on, to line
     // it up with something else playing.
     void nudge(float ms) {
@@ -86,7 +89,7 @@ public:
             pendingCount_ = 0;
             return;
         }
-        const double perStep = sampleRate * 60.0 / bpm_.load() / 4.0;
+        const double perStep = sampleRate * 60.0 / (bpm_.load() * bend_.load()) / 4.0;
         if (restart_.exchange(false)) {
             next_ = 0;  // first step right at the start of this buffer
             step_ = 0;
@@ -134,6 +137,7 @@ private:
     std::array<std::atomic<float>, kSteps> offsetMs_;
     std::atomic<bool> feelOn_{false};
     std::atomic<float> nudgeMs_{0.0f};
+    std::atomic<float> bend_{1.0f};
     // Steps whose time has been worked out but not reached yet (audio thread only).
     struct Pending {
         double at;

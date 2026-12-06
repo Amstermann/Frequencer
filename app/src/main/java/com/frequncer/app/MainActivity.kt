@@ -230,7 +230,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var themePrefs: ThemePrefs
     private var schemeIndex by mutableIntStateOf(0)
     private var darkMode by mutableStateOf(true)
-    private var pickingScheme by mutableStateOf(false)
+    // Metronome click loudness, 0..1 (0.5 = normal), saved.
+    private var clickVolume by mutableFloatStateOf(.5f)
     private var buildingKit by mutableStateOf(false)
 
     private val builtInSounds: List<String> by lazy {
@@ -243,6 +244,7 @@ class MainActivity : ComponentActivity() {
         crashReport = runCatching { CrashReport.takeLastReport(this) }.getOrNull()
         themePrefs = ThemePrefs(this)
         backgroundPlay = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("backgroundPlay", false)
+        clickVolume = getSharedPreferences("settings", MODE_PRIVATE).getFloat("clickVolume", .5f)
         schemeIndex = themePrefs.scheme
         darkMode = themePrefs.dark
         setContent {
@@ -262,6 +264,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         engineReady = NativeAudio.start()
+        NativeAudio.setMetronomeVolume(clickVolume * 2f)
         NativeAudio.setFrequency(frequency)
         NativeAudio.setToneOn(toneOn)
     }
@@ -1082,11 +1085,6 @@ class MainActivity : ComponentActivity() {
                 redoLabel = undo.redoLabel,
                 onUndo = { undo.undo()?.let { status = "Undid: $it" } },
                 onRedo = { undo.redo()?.let { status = "Redid: $it" } },
-                onBulbTap = {
-                    darkMode = !darkMode
-                    themePrefs.dark = darkMode
-                },
-                onBulbHold = { pickingScheme = true },
             )
             }
             if (!railShown) {
@@ -1147,6 +1145,18 @@ class MainActivity : ComponentActivity() {
                                     })
                                 }
                             }
+                            Page.SETTINGS -> SettingsPage(
+                                dark = darkMode,
+                                onDark = { darkMode = it; themePrefs.dark = it },
+                                scheme = schemeIndex,
+                                onScheme = { schemeIndex = it; themePrefs.scheme = it },
+                                click = clickVolume,
+                                onClick = {
+                                    clickVolume = it
+                                    NativeAudio.setMetronomeVolume(it * 2f)
+                                    getSharedPreferences("settings", MODE_PRIVATE).edit().putFloat("clickVolume", it).apply()
+                                },
+                            )
                             Page.FX -> FxPage(fxState, sound != null, fxBusy, { applyFx(it) }) { bakeFx() }
                             Page.SOUNDS -> {
                                 MySoundsScreen(library, drumMachine, onOpen = { f ->
@@ -1209,17 +1219,6 @@ class MainActivity : ComponentActivity() {
                     onTrim = { trimToLoop() },
                 )
             }
-        }
-        if (pickingScheme) {
-            SchemePicker(
-                current = schemeIndex,
-                dark = darkMode,
-                onPick = {
-                    schemeIndex = it
-                    themePrefs.scheme = it
-                },
-                onClose = { pickingScheme = false },
-            )
         }
     }
 

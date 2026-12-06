@@ -70,7 +70,15 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
         private set
     private var seed = 1
 
-    val bpm: Int get() = (70 + tempo * 110).toInt()
+    /** Tempo in half BPM steps. */
+    val bpm: Float get() = Math.round((70 + tempo * 110) * 2) / 2f
+    val bpmLabel: String get() = if (bpm % 1f == 0f) "${bpm.toInt()}" else "%.1f".format(bpm)
+    /** Home arrows: false = Nudge (DJ-style, hold to push the beat), true = Tempo (0.5 BPM a tap). */
+    var arrowsTempo by mutableStateOf(false)
+
+    fun stepBpm(d: Float) {
+        tempo = ((bpm + d).coerceIn(70f, 180f) - 70f) / 110f
+    }
 
     fun pickMood(i: Int) {
         mood = i
@@ -152,7 +160,7 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
         made = true
         madeEnergy = energy
         madeHits = hits
-        return "${m.name} at $bpm BPM: ${kits[kit]} kit, ${grooves[groove]}, ${fxs[fx]}"
+        return "${m.name} at $bpmLabel BPM: ${kits[kit]} kit, ${grooves[groove]}, ${fxs[fx]}"
     }
 
     /** The kit reel's flavour and the FX reel on one drum sound. */

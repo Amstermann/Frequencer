@@ -78,6 +78,7 @@ object Icons {
     const val EXPORT = "M12 20V8M7 13l5-5 5 5M5 4h14"
     const val UNDO = "M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"
     const val REDO = "M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3"
+    const val SETTINGS = "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4"
     const val BULB = "M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"
     const val DICE = "M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM9 9h.01M15 15h.01M15 9h.01M9 15h.01"
     const val PLAY = "M7 5l12 7-12 7z"
@@ -103,6 +104,7 @@ enum class Page(val label: String, val icon: String) {
     DRUMS("Drums", Icons.GRID),
     PARTS("Parts", Icons.STAR),
     EXPORT("Export", Icons.EXPORT),
+    SETTINGS("Settings", Icons.SETTINGS),
 }
 
 @Composable
@@ -113,8 +115,6 @@ fun SideRail(
     redoLabel: String?,
     onUndo: () -> Unit,
     onRedo: () -> Unit,
-    onBulbTap: () -> Unit,
-    onBulbHold: () -> Unit,
 ) {
     val app = LocalAppColors.current
     val cs = MaterialTheme.colorScheme
@@ -145,25 +145,6 @@ fun SideRail(
             }
         }
         Spacer(Modifier.height(4.dp))
-        // Light bulb: tap for light or dark, hold to choose one of the colour schemes.
-        Box(
-            Modifier
-                .size(width = 52.dp, height = 48.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(app.surface2)
-                .semantics {
-                    contentDescription = "Theme: tap for light or dark, hold to choose a colour scheme"
-                    role = Role.Button
-                }
-                .pointerInput(Unit) { detectTapGestures(onTap = { onBulbTap() }, onLongPress = { onBulbHold() }) },
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.of(Icons.BULB), contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
-                Text("Theme", color = cs.onSurface, fontSize = 9.sp, maxLines = 1)
-            }
-        }
-        Spacer(Modifier.height(4.dp))
         RailButton(Icons.UNDO, if (undoLabel != null) "Undo: $undoLabel" else "Undo", undoLabel != null, onUndo)
         Spacer(Modifier.height(4.dp))
         RailButton(Icons.REDO, if (redoLabel != null) "Redo: $redoLabel" else "Redo", redoLabel != null, onRedo)
@@ -185,37 +166,30 @@ private fun RailButton(icon: String, label: String, enabled: Boolean, onClick: (
     ) { Icon(Icons.of(icon), contentDescription = null, tint = tint, modifier = Modifier.size(20.dp)) }
 }
 
-/** Choose one of the 20 schemes; each row shows its accent and its two backgrounds. */
+/** The 20 colour schemes to choose from; each row shows its accent and its two backgrounds. */
 @Composable
-fun SchemePicker(current: Int, dark: Boolean, onPick: (Int) -> Unit, onClose: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onClose,
-        confirmButton = { TextButton(onClick = onClose) { Text("Close") } },
-        title = { Text("Colour scheme") },
-        text = {
-            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                SCHEMES.forEachIndexed { i, s ->
-                    val (darkCs, _) = appColors(s, true)
-                    val (lightCs, _) = appColors(s, false)
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (i == current) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
-                            .clickable { onPick(i) }
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Box(Modifier.size(22.dp).clip(CircleShape).background(darkCs.background))
-                        Box(Modifier.size(22.dp).clip(CircleShape).background(lightCs.background))
-                        Box(Modifier.size(22.dp).clip(CircleShape).background(if (dark) darkCs.primary else lightCs.primary))
-                        Text("${i + 1}. ${s.name}", modifier = Modifier.weight(1f))
-                    }
-                }
+fun SchemeList(current: Int, dark: Boolean, onPick: (Int) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        SCHEMES.forEachIndexed { i, s ->
+            val (darkCs, _) = appColors(s, true)
+            val (lightCs, _) = appColors(s, false)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (i == current) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                    .clickable { onPick(i) }
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(Modifier.size(22.dp).clip(CircleShape).background(darkCs.background))
+                Box(Modifier.size(22.dp).clip(CircleShape).background(lightCs.background))
+                Box(Modifier.size(22.dp).clip(CircleShape).background(if (dark) darkCs.primary else lightCs.primary))
+                Text("${i + 1}. ${s.name}", modifier = Modifier.weight(1f))
             }
-        },
-    )
+        }
+    }
 }
 
 /** One button of the bottom bar: icon over a short label; [on] lights it in the accent colour. */
