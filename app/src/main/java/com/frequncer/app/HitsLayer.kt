@@ -1,5 +1,6 @@
 package com.frequncer.app
 
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
@@ -7,7 +8,7 @@ import kotlin.random.Random
  * The Home Hits knob. All the way left is a basic pattern taken from the mood (kick on the
  * downbeats, snare on the backbeat, hats on the beats). Turning right adds hits back one by one,
  * always on top of that basic pattern: first the mood's own hits (the middle is the mood as it
- * is), then more hats, extra kicks, ghost snares, percussion, a tom fill and a crash.
+ * is), then a measured amount more: 8th hats, kicks, percussion, ghost snares, a tom fill, a crash.
  * Each position holds every hit of the positions to its left.
  */
 object HitsLayer {
@@ -29,16 +30,18 @@ object HitsLayer {
         fun extra(t: DrumType, steps: List<Int>, p: Float) {
             for (st in steps) if (st !in f(t)) extras += Triple(t, st, p)
         }
+        // Kept musical: 8th hats, a couple of kicks and percussion hits, a ghost snare or two,
+        // 16th hats only into the backbeat, a short tom fill at the bar end and a crash.
         extra(DrumType.HIHAT, (0 until 16 step 2).toList(), 0f)
-        extra(DrumType.KICK, listOf(10, 6, 14), 1f)
-        extra(DrumType.OTHER, listOf(2, 6, 10, 14), 1.4f)
-        extra(DrumType.HIHAT, (1 until 16 step 2).toList(), 1.8f)
-        extra(DrumType.SNARE, listOf(7, 9, 15), 2f)
-        extra(DrumType.KICK, listOf(3, 11), 2.4f)
-        extra(DrumType.OTHER, listOf(3, 7, 11, 15), 2.8f)
-        extra(DrumType.TOM, listOf(13, 14, 15), 3.2f)
-        extra(DrumType.CRASH, listOf(0), 3.6f)
-        val busy = ordered(extras)
+        extra(DrumType.KICK, listOf(10, 14), 1f)
+        extra(DrumType.OTHER, listOf(6, 14), 1.4f)
+        extra(DrumType.SNARE, listOf(7, 15), 2f)
+        extra(DrumType.HIHAT, listOf(3, 11), 2.2f)
+        extra(DrumType.TOM, listOf(14, 15), 2.8f)
+        extra(DrumType.CRASH, listOf(0), 3.2f)
+        // At most about half as many hits again as the mood has (at least 5).
+        val moodCount = DrumType.entries.sumOf { f(it).size }
+        val busy = ordered(extras).take(max(5, (moodCount * .5f).roundToInt()))
 
         val h = hits.coerceIn(0f, 1f)
         val add = if (h <= .5f) moodHits.take((h / .5f * moodHits.size).roundToInt())

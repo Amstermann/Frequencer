@@ -26,8 +26,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,6 +37,10 @@ import androidx.compose.runtime.remember
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -294,10 +296,10 @@ fun HomePage(home: HomeBeats, dm: DrumMachine, onStatus: (String) -> Unit) {
     // with other music) or Tempo (0.5 BPM a tap).
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         NudgeArrow("◀", home.arrowsTempo, bend = .94f, onTempo = { home.stepBpm(-.5f) }, modifier = Modifier.weight(1f))
-        val app = LocalAppColors.current
-        Text("Nudge", style = MaterialTheme.typography.bodySmall, color = if (home.arrowsTempo) app.muted else MaterialTheme.colorScheme.primary)
+        // Switch left = Nudge lit, right = Tempo lit.
+        ModeLabel("Nudge", lit = !home.arrowsTempo) { home.arrowsTempo = false }
         Switch(checked = home.arrowsTempo, onCheckedChange = { home.arrowsTempo = it })
-        Text("Tempo", style = MaterialTheme.typography.bodySmall, color = if (home.arrowsTempo) MaterialTheme.colorScheme.primary else app.muted)
+        ModeLabel("Tempo", lit = home.arrowsTempo) { home.arrowsTempo = true }
         NudgeArrow("▶", home.arrowsTempo, bend = 1.06f, onTempo = { home.stepBpm(.5f) }, modifier = Modifier.weight(1f))
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -384,28 +386,100 @@ fun EditPage(
     }
 }
 
-/** One Home arrow: in Tempo mode a tap changes the tempo; in Nudge mode holding it bends the beat. */
+/** A Nudge / Tempo label: lit in the accent colour when its side of the switch is on; tap to pick it. */
+@Composable
+private fun ModeLabel(text: String, lit: Boolean, onTap: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Text(
+        text,
+        fontSize = 12.sp,
+        fontWeight = if (lit) FontWeight.Bold else FontWeight.Normal,
+        color = if (lit) cs.onPrimary else LocalAppColors.current.muted,
+        modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(if (lit) cs.primary else Color.Transparent)
+            .clickable { onTap() }.padding(horizontal = 6.dp, vertical = 3.dp),
+    )
+}
+
+/**
+ * One Home arrow. Tempo mode: a tap moves 0.5 BPM; held, it keeps going, slowly at first and
+ * then faster. Nudge mode (DJ jog): held, the beat plays a little faster (▶) or slower (◀),
+ * gently at first and more the longer it is held; let go and it is back to normal speed.
+ */
 @Composable
 private fun NudgeArrow(label: String, tempoMode: Boolean, bend: Float, onTempo: () -> Unit, modifier: Modifier) {
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    LaunchedEffect(pressed, tempoMode) {
-        if (pressed || tempoMode) NativeAudio.seqSetBend(if (pressed && !tempoMode) bend else 1f)
-        else NativeAudio.seqSetBend(1f)
-    }
-    OutlinedButton(onClick = { if (tempoMode) onTempo() }, interactionSource = source, modifier = modifier) { Text(label) }
+    val scope = rememberCoroutineScope()
+    val step by rememberUpdatedState(onTempo)
+    var held by remember { mutableStateOf(false) }
+    val cs = MaterialTheme.colorScheme
+    Box(
+        modifier.height(44.dp).clip(RoundedCornerShape(22.dp))
+            .border(1.dp, cs.outline, RoundedCornerShape(22.dp))
+            .background(if (held) cs.primary.copy(alpha = .25f) else Color.Transparent)
+            .pointerInput(tempoMode) {
+                awaitEachGesture {
+                    awaitFirstDown()
+                    held = true
+                    val job = scope.launch {
+                        if (tempoMode) {
+                            step()
+                            delay(450)
+                            var wait = 260L
+                            while (true) {
+                                step()
+                                delay(wait)
+                                wait = maxOf(35L, (wait * .88f).toLong())
+                            }
+                        } else {
+                            // From 1.5% up to 10% faster or slower over about 2 seconds.
+                            val dir = if (bend > 1f) 1f else -1f
+                            var amount = .015f
+                            while (true) {
+                                NativeAudio.seqSetBend(1f + dir * amount)
+                                delay(50)
+                                amount = minOf(.10f, amount + .002f)
+                            }
+                        }
+                    }
+                    waitForUpOrCancellation()
+                    job.cancel()
+                    held = false
+                    NativeAudio.seqSetBend(1f)
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = cs.primary, fontSize = 18.sp) }
 }
 
 /** Settings: light or dark, the colour scheme, and how loud the metronome clicks. */
 @Composable
-fun SettingsPage(dark: Boolean, onDark: (Boolean) -> Unit, scheme: Int, onScheme: (Int) -> Unit, click: Float, onClick: (Float) -> Unit) {
+fun SettingsPage(
+    dark: Boolean, onDark: (Boolean) -> Unit,
+    scheme: Int, onScheme: (Int) -> Unit,
+    click: Float, onClick: (Float) -> Unit,
+    background: Boolean, onBackground: (Boolean) -> Unit,
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Dark theme", modifier = Modifier.weight(1f))
         Switch(checked = dark, onCheckedChange = onDark)
     }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Keep playing in the background and with the screen off", modifier = Modifier.weight(1f))
+        Switch(checked = background, onCheckedChange = onBackground)
+    }
     LabeledSlider("Metronome click", click, onClick, "${(click * 100).roundToInt()}%")
-    Text("Colour scheme", style = MaterialTheme.typography.titleSmall)
-    SchemeList(scheme, dark, onScheme)
+    // Colour scheme: the one in use, with an arrow that opens the list of all 20.
+    var open by remember { mutableStateOf(false) }
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(cs.surfaceVariant)
+            .clickable { open = !open }.padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("Colour scheme", modifier = Modifier.weight(1f))
+        Text(SCHEMES.getOrNull(scheme)?.name.orEmpty(), color = cs.primary, fontSize = 13.sp)
+        Text(if (open) "  ▲" else "  ▼", color = cs.primary)
+    }
+    if (open) SchemeList(scheme, dark, onScheme)
 }
 
 /** The sources with their own FX switch; same order as the audio engine's sends. */

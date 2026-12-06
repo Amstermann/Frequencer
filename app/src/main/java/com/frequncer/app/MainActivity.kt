@@ -1135,15 +1135,6 @@ class MainActivity : ComponentActivity() {
                         when (page) {
                             Page.HOME -> {
                                 HomePage(homeBeats, drumMachine) { status = it }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Keep playing in the background and with the screen off", modifier = Modifier.weight(1f))
-                                    Switch(checked = backgroundPlay, onCheckedChange = { on ->
-                                        backgroundPlay = on
-                                        getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("backgroundPlay", on).apply()
-                                        // The "playing" notification needs this on Android 13 and later.
-                                        if (on && Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 7)
-                                    })
-                                }
                             }
                             Page.SETTINGS -> SettingsPage(
                                 dark = darkMode,
@@ -1155,6 +1146,13 @@ class MainActivity : ComponentActivity() {
                                     clickVolume = it
                                     NativeAudio.setMetronomeVolume(it * 2f)
                                     getSharedPreferences("settings", MODE_PRIVATE).edit().putFloat("clickVolume", it).apply()
+                                },
+                                background = backgroundPlay,
+                                onBackground = { on ->
+                                    backgroundPlay = on
+                                    getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("backgroundPlay", on).apply()
+                                    // The "playing" notification needs this on Android 13 and later.
+                                    if (on && Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 7)
                                 },
                             )
                             Page.FX -> FxPage(fxState, sound != null, fxBusy, { applyFx(it) }) { bakeFx() }
