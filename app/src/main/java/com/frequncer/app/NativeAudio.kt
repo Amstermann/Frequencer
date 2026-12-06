@@ -35,6 +35,14 @@ object NativeAudio {
     /** Pad balance, -1 left .. 1 right. */
     external fun setPadPan(pad: Int, pan: Float)
 
+    // ---- Live effects on everything played (MasterFx.h); [types] index EFFECTS ----
+    external fun fxSetChain(types: IntArray)
+    external fun fxSetAmount(slot: Int, amount: Float)
+    external fun fxSetBpm(bpm: Float)
+    external fun fxSetOn(on: Boolean)
+    /** The same effects on a whole sound; [loop] wraps the tails round to the start. */
+    external fun fxRender(samples: FloatArray, rate: Int, bpm: Float, types: IntArray, amounts: FloatArray, loop: Boolean): FloatArray
+
     /** A stereo sample (two channels of the same length) in place of the loaded one. */
     external fun loadSampleStereo(left: FloatArray, right: FloatArray, sampleRate: Int)
 

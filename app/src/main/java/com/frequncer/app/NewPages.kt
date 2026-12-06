@@ -252,17 +252,21 @@ data class PadState(val xFx: String, val yFx: String, val x: Float = .5f, val y:
 
 /** Everything on the FX page. */
 data class FxState(
+    /** The live effects are heard (on everything played, not the metronome). */
+    val on: Boolean = true,
     val noiseOn: Boolean = false,
     val noise: Float = .45f,
     val xyMode: Boolean = false,
     val chain: List<FxSlot> = emptyList(),
     val pads: List<PadState> = listOf(PadState("Filter", "Reverb", .2f, .7f), PadState("Delay", "Stutter", .2f, .8f)),
 ) {
-    /** The effects to render, in order: the chain, or in XY mode each pad's two axes. */
+    /** The effects, in order: the chain, or in XY mode each pad's two axes. */
     val slots: List<FxSlot>
         get() = if (xyMode) pads.flatMap { listOf(FxSlot(it.xFx, it.x), FxSlot(it.yFx, 1f - it.y)) } else chain
     val noiseAmount: Float get() = if (noiseOn) noise else 0f
     val isEmpty: Boolean get() = noiseAmount == 0f && slots.all { it.amount == 0f }
+    /** The effects that are heard now (none when switched off). */
+    val live: List<FxSlot> get() = if (on) slots.filter { it.amount > 0f } else emptyList()
 }
 
 @Composable
@@ -298,10 +302,14 @@ private fun XYPad(label: String, pad: PadState, color: Color, onMove: (Float, Fl
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun FxPage(state: FxState, hasSound: Boolean, busy: Boolean, onState: (FxState) -> Unit) {
+fun FxPage(state: FxState, hasSound: Boolean, busy: Boolean, onState: (FxState) -> Unit, onApply: () -> Unit) {
     var picked by remember { mutableStateOf<String?>(null) }
     PageTitle("Effects")
-    if (!hasSound) ComingNote("Load or record a sound on the Sound page first. Effects play on it straight away.")
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Switch(checked = state.on, onCheckedChange = { onState(state.copy(on = it)) })
+        Text(if (state.on) "Effects on: drums, sound, pads and stems all play through them" else "Effects off",
+            fontSize = 12.sp, modifier = Modifier.weight(1f))
+    }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(selected = state.noiseOn, onClick = { onState(state.copy(noiseOn = !state.noiseOn)) }, label = { Text("Noise reduction", fontSize = 12.sp) })
         Slider(value = state.noise, onValueChange = { onState(state.copy(noise = it)) }, modifier = Modifier.weight(1f))
@@ -310,7 +318,7 @@ fun FxPage(state: FxState, hasSound: Boolean, busy: Boolean, onState: (FxState) 
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         FilterChip(selected = !state.xyMode, onClick = { onState(state.copy(xyMode = false)) }, label = { Text("Chain") })
         FilterChip(selected = state.xyMode, onClick = { onState(state.copy(xyMode = true)) }, label = { Text("2 XY pads") })
-        if (busy) Text("Rendering...", fontSize = 12.sp, color = LocalAppColors.current.muted)
+        if (busy) Text("Cleaning...", fontSize = 12.sp, color = LocalAppColors.current.muted)
     }
     if (!state.xyMode) {
         if (state.chain.isEmpty()) Text("Add effects below. They play in order, top to bottom.", fontSize = 12.sp, color = LocalAppColors.current.muted)
@@ -356,8 +364,13 @@ fun FxPage(state: FxState, hasSound: Boolean, busy: Boolean, onState: (FxState) 
             }
         }
     }
-    if (!state.isEmpty) {
-        OutlinedButton(onClick = { onState(FxState(pads = state.pads, xyMode = state.xyMode)) }) { Text("All effects off") }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!state.isEmpty) {
+            OutlinedButton(onClick = { onState(FxState(pads = state.pads, xyMode = state.xyMode)) }) { Text("Clear effects") }
+        }
+        Button(onClick = onApply, enabled = hasSound && state.live.isNotEmpty()) { Text("Apply to sound") }
     }
-    Text("Play hears the effects. Save on the Sound page keeps them.", fontSize = 11.sp, color = LocalAppColors.current.muted)
+    Text("Effects play live as you move them. Exports, Save loop and the drum WAV loop include them. " +
+        "Apply to sound writes them into the loaded sound and switches them off, so they are not heard twice. " +
+        "Noise reduction cleans the loaded sound.", fontSize = 11.sp, color = LocalAppColors.current.muted)
 }

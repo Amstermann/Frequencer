@@ -25,6 +25,7 @@ bool AudioEngine::openStream() {
         return false;
     }
     osc_.setSampleRate(stream_->getSampleRate());
+    fx_.setRate(stream_->getSampleRate());
     if (stream_->getSampleRate() != streamRate_) {
         streamRate_ = stream_->getSampleRate();
         reloadSampleForStream();
@@ -101,7 +102,6 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream,
     const int channels = stream->getChannelCount();
     osc_.render(out, numFrames, channels);  // writes the buffer
     player_.render(out, numFrames, channels);  // adds to it
-    metro_.render(out, numFrames, channels, stream->getSampleRate());
     // Pads, split at every step the sequencer starts in this buffer so each hit is
     // sample-accurate: render up to the step, trigger its pads, carry on.
     int done = 0;
@@ -119,6 +119,8 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream,
             }
     });
     renderPads(numFrames);
+    fx_.process(out, numFrames, channels);  // effects on everything above
+    metro_.render(out, numFrames, channels, stream->getSampleRate());  // the click stays dry
     for (int i = 0; i < numFrames * channels; ++i) out[i] = std::clamp(out[i], -1.0f, 1.0f);
     return oboe::DataCallbackResult::Continue;
 }

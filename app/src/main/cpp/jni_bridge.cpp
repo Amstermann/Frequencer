@@ -330,7 +330,10 @@ Java_com_frequncer_app_NativeAudio_seqSetVelocity(JNIEnv*, jobject, jint row, ji
 
 JNIEXPORT void JNICALL
 Java_com_frequncer_app_NativeAudio_seqPlay(JNIEnv*, jobject) {
-    if (engine) engine->sequencer().play();
+    if (engine) {
+        engine->effects().resetClock();
+        engine->sequencer().play();
+    }
 }
 
 JNIEXPORT void JNICALL
@@ -505,6 +508,57 @@ Java_com_frequncer_app_NativeAudio_nearestAttack(JNIEnv* env, jobject, jfloatArr
     const size_t at = nearestAttack(x.data(), x.size(), sampleRate, static_cast<size_t>(p - from),
                                     static_cast<size_t>(maxDistance));
     return from + static_cast<jint>(at);
+}
+
+}  // extern "C"
+
+// ---- Live effects (MasterFx.h) ----
+
+namespace {
+std::vector<int> intsFrom(JNIEnv* env, jintArray a) {
+    std::vector<int> v(a ? static_cast<size_t>(env->GetArrayLength(a)) : 0u);
+    if (!v.empty()) env->GetIntArrayRegion(a, 0, static_cast<jsize>(v.size()), reinterpret_cast<jint*>(v.data()));
+    return v;
+}
+std::vector<float> floatsFrom(JNIEnv* env, jfloatArray a) {
+    std::vector<float> v(a ? static_cast<size_t>(env->GetArrayLength(a)) : 0u);
+    if (!v.empty()) env->GetFloatArrayRegion(a, 0, static_cast<jsize>(v.size()), v.data());
+    return v;
+}
+}  // namespace
+
+extern "C" {
+
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_fxSetChain(JNIEnv* env, jobject, jintArray types) {
+    if (!engine) engine = std::make_unique<AudioEngine>();
+    engine->effects().setChain(intsFrom(env, types));
+}
+
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_fxSetAmount(JNIEnv*, jobject, jint slot, jfloat amount) {
+    if (!engine) engine = std::make_unique<AudioEngine>();
+    engine->effects().setAmount(slot, amount);
+}
+
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_fxSetBpm(JNIEnv*, jobject, jfloat bpm) {
+    if (!engine) engine = std::make_unique<AudioEngine>();
+    engine->effects().setBpm(bpm);
+}
+
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_fxSetOn(JNIEnv*, jobject, jboolean on) {
+    if (!engine) engine = std::make_unique<AudioEngine>();
+    engine->effects().setOn(on == JNI_TRUE);
+}
+
+JNIEXPORT jfloatArray JNICALL
+Java_com_frequncer_app_NativeAudio_fxRender(JNIEnv* env, jobject, jfloatArray samples, jint rate, jfloat bpm,
+                                            jintArray types, jfloatArray amounts, jboolean loop) {
+    const auto x = floatsFrom(env, samples);
+    return toJava(env, fx::MasterFx::render(x.data(), x.size(), rate, bpm, intsFrom(env, types),
+                                            floatsFrom(env, amounts), loop == JNI_TRUE));
 }
 
 }  // extern "C"

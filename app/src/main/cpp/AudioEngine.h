@@ -6,6 +6,7 @@
 #include <vector>
 #include <oboe/Oboe.h>
 
+#include "MasterFx.h"
 #include "Metronome.h"
 #include "SamplePlayer.h"
 #include "SineOscillator.h"
@@ -54,6 +55,9 @@ public:
     // Drum machine: plays the kit pads from a 16-step pattern.
     StepSequencer& sequencer() { return seq_; }
 
+    // Live effects on everything played (not the metronome).
+    fx::MasterFx& effects() { return fx_; }
+
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream* stream,
                                           void* audioData,
                                           int32_t numFrames) override;
@@ -68,6 +72,7 @@ private:
 
     SineOscillator osc_;
     Metronome metro_;
+    fx::MasterFx fx_;
     SamplePlayer player_;
     StepSequencer seq_;
     // Original sample, kept so it can be converted again if the stream's rate changes.

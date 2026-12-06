@@ -122,15 +122,15 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
     /** The kit reel's flavour and the FX reel on one drum sound. */
     private fun flavour(x: FloatArray, rate: Int): FloatArray {
         var y = when (kits[kit]) {
-            "Dusty" -> Fx.crush(Dsp.biquad(x, rate, 6000f, lowPass = true), .15f)
+            "Dusty" -> Fx.apply("Crush", Dsp.biquad(x, rate, 6000f, lowPass = true), rate, .15f)
             "Punchy" -> Dsp.drive(x, .25f)
             "Soft" -> Dsp.biquad(x, rate, 9000f, lowPass = true).also { for (i in it.indices) it[i] *= .7f }
-            else -> Fx.crush(x, .45f)
+            else -> Fx.apply("Crush", x, rate, .45f)
         }
         y = when (fxs[fx]) {
-            "Tape" -> Dsp.drive(Fx.timbre(y, rate, .4f), .1f)
-            "Room" -> Fx.reverb(y.copyOf(y.size + rate / 3), rate, .3f)
-            "Crush" -> Fx.crush(y, .4f)
+            "Tape" -> Dsp.drive(Fx.apply("Timbre", y, rate, .4f), .1f)
+            "Room" -> Fx.apply("Reverb", y.copyOf(y.size + rate / 3), rate, .3f)
+            "Crush" -> Fx.apply("Crush", y, rate, .4f)
             else -> y
         }
         for (i in y.indices) y[i] = y[i].coerceIn(-1f, 1f)

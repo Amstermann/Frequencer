@@ -289,6 +289,9 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
         return library.export("Frequncer ${bpm.toInt()}bpm ${bars}bar ${stamp()}.mid", "audio/midi", bytes)
     }
 
+    /** The app's live effects, applied to the exported loop. */
+    var outputFx: ((FloatArray, Int) -> FloatArray)? = null
+
     fun exportAudio(bars: Int): String {
         val sounds = Array(types.size) { mixed(it) }
         val rates = IntArray(types.size) { kit[it]?.sampleRate ?: 44100 }
@@ -296,7 +299,7 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
         val hat = DrumType.HIHAT.ordinal
         val velocities = FloatArray(types.size * 16) { if (it / 16 == hat) hatVelocity[it % 16] else 1f }
         val loop = NativeAudio.renderDrumLoop(sounds, rates, rows.toIntArray(), bars, bpm, 44100, velocities)
-        val bytes = NativeAudio.encodeWav(loop, 44100)
+        val bytes = NativeAudio.encodeWav(outputFx?.invoke(loop, 44100) ?: loop, 44100)
         return library.export("Frequncer ${bpm.toInt()}bpm ${bars}bar ${stamp()}.wav", "audio/wav", bytes)
     }
 }

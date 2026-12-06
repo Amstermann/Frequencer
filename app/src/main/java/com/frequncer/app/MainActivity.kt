@@ -122,7 +122,7 @@ class MainActivity : ComponentActivity() {
     private val library by lazy { SoundLibrary(this) }
     // Undo / redo, 15 steps back: categories, locators, analyse results, drum machine edits.
     private val undo = UndoStack(15)
-    private val drumMachine by lazy { DrumMachine(library, undo) }
+    private val drumMachine by lazy { DrumMachine(library, undo).also { it.outputFx = { x, rate -> withFx(x, rate, loop = true) } } }
     private val homeBeats by lazy { HomeBeats(drumMachine, library) }
     // Why the app stopped last time (crash or killed), shown once so it can be reported.
     private var crashReport by mutableStateOf<String?>(null)
@@ -624,7 +624,7 @@ class MainActivity : ComponentActivity() {
     private fun saveLoop(type: DrumType = DrumType.OTHER) {
         val s = sound ?: return
         val (a, b) = loopRange(s) ?: run { status = "Too short: drag the green and red flags apart"; return }
-        val part = s.samples.copyOfRange(a, b)
+        val part = withFx(s.samples.copyOfRange(a, b), s.sampleRate, loop = true)
         status = try {
             val f = library.save(type, part, s.sampleRate)
             // A copy in Music/Frequncer too, so the phone's file manager and other apps see it.
@@ -714,21 +714,50 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Renders the FX page's noise reduction and effects onto the sound and plays the result. */
+    private var liveTypes = IntArray(0)
+    private var cleanedNoise = 0f
+    private var cleanedSound: Sound? = null
+
+    /** Sends the FX page's effects to the audio engine: heard live on everything played. */
+    private fun pushFx(st: FxState) {
+        val slots = st.slots
+        val types = IntArray(slots.size) { EFFECTS.indexOf(slots[it].name) }
+        if (!types.contentEquals(liveTypes)) {
+            NativeAudio.fxSetChain(types)
+            liveTypes = types
+        }
+        slots.forEachIndexed { i, slot -> NativeAudio.fxSetAmount(i, slot.amount) }
+        NativeAudio.fxSetOn(st.on)
+    }
+
+    /** [x] through the live effects, for exports and saves (what you hear is what you get). */
+    private fun withFx(x: FloatArray, rate: Int, loop: Boolean): FloatArray {
+        val live = fxState.live
+        return if (live.isEmpty() || x.isEmpty()) x else Fx.chain(x, rate, metronomeBpm(), 0f, live, loop)
+    }
+
+    /**
+     * The FX page changed: the effects go live at once; noise reduction cleans the loaded sound
+     * (a moment after the last change) and plays the result.
+     */
     private fun applyFx(st: FxState) {
         fxState = st
+        pushFx(st)
+        if (st.noiseAmount == 0f && cleanedNoise == 0f) return
+        if (st.noiseAmount == cleanedNoise && sound === cleanedSound) return
         val cur = sound ?: return
         val base = if (fxResult != null && cur === fxResult) fxSource ?: cur else cur
         fxSource = base
-        val bpm = metronomeBpm()
         fxJob?.cancel()
         fxJob = uiScope.launch {
             delay(200)
             fxBusy = true
             try {
-                val data = withContext(Dispatchers.Default) {
-                    if (st.isEmpty) base.samples else Fx.chain(base.samples, base.sampleRate, bpm, st.noiseAmount, st.slots)
-                }
-                val result = if (st.isEmpty) base else Sound("${base.name} (fx)", data, base.sampleRate)
+                val noise = st.noiseAmount
+                val data = withContext(Dispatchers.Default) { if (noise == 0f) base.samples else Fx.denoise(base.samples, noise) }
+                val result = if (noise == 0f) base else Sound("${base.name} (clean)", data, base.sampleRate)
+                cleanedNoise = noise
+                cleanedSound = result
                 val wasPlaying = samplePlaying
                 NativeAudio.stopSample()
                 NativeAudio.loadSample(result.samples, result.sampleRate)
@@ -742,6 +771,36 @@ class MainActivity : ComponentActivity() {
                 fxBusy = false
             }
         }
+    }
+
+    /** Apply to sound: writes the live effects into the loaded sound (undoable), then switches them off. */
+    private fun bakeFx() {
+        val s = sound ?: return
+        val live = fxState.live
+        if (live.isEmpty()) return
+        val data = Fx.chain(s.samples, s.sampleRate, metronomeBpm(), 0f, live)
+        val baked = Sound("${s.name} (fx)", data, s.sampleRate)
+        val flags = startLoc to endLoc
+        val before = fxState
+        samplePlaying = false
+        useSound(baked)
+        applyLocators(flags.first, flags.second)
+        cleanedSound = baked  // already cleaned, if noise reduction is on
+        applyFx(fxState.copy(on = false))
+        status = "Effects written into the sound and switched off (switch them on again for more)"
+        undo.add("Apply effects", SOUND_SCOPE, {
+            samplePlaying = false
+            useSound(s)
+            applyLocators(flags.first, flags.second)
+            cleanedSound = s
+            applyFx(before)
+        }, {
+            samplePlaying = false
+            useSound(baked)
+            applyLocators(flags.first, flags.second)
+            cleanedSound = baked
+            applyFx(before.copy(on = false))
+        })
     }
 
     /** Tap tempo: the average of the last taps (a pause over 2 s starts again). */
@@ -838,6 +897,9 @@ class MainActivity : ComponentActivity() {
         val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) beginRecording() else status = "Microphone permission is needed to record"
         }
+        // Tempo effects (Tempo delay, Stutter, Gate, ...) follow the tempo.
+        val fxBpm = metronomeBpm()
+        LaunchedEffect(fxBpm) { NativeAudio.fxSetBpm(fxBpm) }
         // Follow the engine every frame while playing: playhead position, and stop
         // when playback reaches the end locator.
         LaunchedEffect(samplePlaying) {
@@ -927,7 +989,7 @@ class MainActivity : ComponentActivity() {
                         }
                         when (page) {
                             Page.HOME -> HomePage(homeBeats, drumMachine) { status = it }
-                            Page.FX -> FxPage(fxState, sound != null, fxBusy) { applyFx(it) }
+                            Page.FX -> FxPage(fxState, sound != null, fxBusy, { applyFx(it) }) { bakeFx() }
                             Page.SOUNDS -> {
                                 Text("My sounds", style = MaterialTheme.typography.headlineSmall)
                                 MySoundsScreen(library, drumMachine, onOpen = { f ->
@@ -1755,7 +1817,7 @@ class MainActivity : ComponentActivity() {
             Item("Audio between flags", "WAV of the part you picked", true) {
                 val a = (startLoc * s.samples.size).toInt().coerceIn(0, s.samples.size)
                 val b = (endLoc * s.samples.size).toInt().coerceIn(a, s.samples.size)
-                library.export("$base loop ${stamp()}.wav", "audio/wav", NativeAudio.encodeWav(s.samples.copyOfRange(a, b), s.sampleRate))
+                library.export("$base loop ${stamp()}.wav", "audio/wav", NativeAudio.encodeWav(withFx(s.samples.copyOfRange(a, b), s.sampleRate, loop = loopOn), s.sampleRate))
             },
             Item("Groove MIDI", if (g != null) "Notes with the song's timing feel" else "Find the groove on the Drums page first", g != null) {
                 library.export("$gName groove ${stamp()}.mid", "audio/midi", g!!.midi)

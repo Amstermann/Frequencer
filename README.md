@@ -17,4 +17,5 @@ g++ -std=c++17 -O2 -I app/src/main/cpp app/src/test/cpp/analyzer_test.cpp app/sr
 g++ -std=c++17 -O2 -I app/src/main/cpp app/src/test/cpp/stem_separator_test.cpp app/src/main/cpp/StemSeparator.cpp -o stem_test && ./stem_test
 g++ -std=c++17 -O2 -I app/src/main/cpp app/src/test/cpp/drum_kit_test.cpp app/src/main/cpp/DrumKit.cpp app/src/main/cpp/Analyzer.cpp -o drum_kit_test && ./drum_kit_test
 g++ -std=c++17 -O2 -I app/src/main/cpp app/src/test/cpp/drum_machine_test.cpp app/src/main/cpp/DrumExport.cpp -o drum_machine_test && ./drum_machine_test
+g++ -std=c++17 -O2 -pthread -I app/src/main/cpp app/src/test/cpp/master_fx_test.cpp -o master_fx_test && ./master_fx_test
 ```
