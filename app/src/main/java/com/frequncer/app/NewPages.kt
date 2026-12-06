@@ -344,6 +344,8 @@ class EditStash(val sound: Sound?, val start: Float, val end: Float, val chops: 
 data class FxState(
     /** Which sources play through the effects, in [FX_SOURCES] order (never the metronome). */
     val sends: List<Boolean> = List(FX_SOURCES.size) { true },
+    /** Save, Save loop and exports write the sound with the effects (else as it is, dry). */
+    val saveWithFx: Boolean = true,
     val noiseOn: Boolean = false,
     val noise: Float = .45f,
     val xyMode: Boolean = false,
@@ -464,11 +466,15 @@ fun FxPage(state: FxState, hasSound: Boolean, busy: Boolean, onState: (FxState) 
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!state.isEmpty) {
-            OutlinedButton(onClick = { onState(FxState(pads = state.pads, xyMode = state.xyMode, sends = state.sends)) }) { Text("Clear effects") }
+            OutlinedButton(onClick = { onState(FxState(pads = state.pads, xyMode = state.xyMode, sends = state.sends, saveWithFx = state.saveWithFx)) }) { Text("Clear effects") }
         }
         Button(onClick = onApply, enabled = hasSound && state.liveFor(FX_SOUND).isNotEmpty()) { Text("Apply to sound") }
     }
-    Text("Effects play live as you move them. Exports, Save loop and the drum WAV loop include them. " +
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Switch(checked = state.saveWithFx, onCheckedChange = { onState(state.copy(saveWithFx = it)) })
+        Text(if (state.saveWithFx) "Save and export with effects" else "Save and export without effects (dry)", fontSize = 13.sp)
+    }
+    Text("Effects play live as you move them. " +
         "Apply to sound writes them into the loaded sound and switches Sound off, so they are not heard twice. " +
         "Noise reduction cleans the loaded sound.", fontSize = 11.sp, color = LocalAppColors.current.muted)
 }

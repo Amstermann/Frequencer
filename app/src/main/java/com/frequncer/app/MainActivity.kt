@@ -738,7 +738,7 @@ class MainActivity : ComponentActivity() {
 
     /** [x] through the live effects, for exports and saves (what you hear is what you get). */
     private fun withFx(x: FloatArray, rate: Int, loop: Boolean, source: Int = FX_SOUND): FloatArray {
-        val live = fxState.liveFor(source)
+        val live = if (fxState.saveWithFx) fxState.liveFor(source) else emptyList()
         return if (live.isEmpty() || x.isEmpty()) x else Fx.chain(x, rate, metronomeBpm(), 0f, live, loop)
     }
 
@@ -881,6 +881,16 @@ class MainActivity : ComponentActivity() {
         val t = DrumType.entries[pad]
         drumMachine.edit("Edited ${t.label}") { drumMachine.setSound(pad, KitSound(s.name, s.samples, s.sampleRate)) }
         status = "${t.label} pad now plays the edited sound"
+    }
+
+    /** The "with effects" choice for Save and exports (the same one as on the FX page). */
+    @Composable
+    private fun SaveFxChip() {
+        FilterChip(
+            selected = fxState.saveWithFx,
+            onClick = { applyFx(fxState.copy(saveWithFx = !fxState.saveWithFx)) },
+            label = { Text(if (fxState.saveWithFx) "With effects" else "Without effects") },
+        )
     }
 
     /** Tap tempo: the average of the last taps (a pause over 2 s starts again). */
@@ -1336,6 +1346,7 @@ class MainActivity : ComponentActivity() {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         OutlinedButton(onClick = { trimToLoop() }, enabled = !recording) { Text("Trim") }
                         OutlinedButton(onClick = { saveLoop(if (page == Page.EDIT) editCat else DrumType.OTHER) }, enabled = !recording) { Text("Save") }
+                        SaveFxChip()
                     }
                 }
                 if (page == Page.EDIT) {
@@ -1979,6 +1990,7 @@ class MainActivity : ComponentActivity() {
             Text("Drum loop bars:", style = MaterialTheme.typography.bodySmall)
             listOf(1, 2, 4).forEach { b -> FilterChip(selected = drumBars == b, onClick = { drumBars = b }, label = { Text("$b") }) }
         }
+        SaveFxChip()
         val chosen = items.filterIndexed { i, it -> i in ticked && it.ready }
         Button(
             onClick = { runExports(chosen) },
