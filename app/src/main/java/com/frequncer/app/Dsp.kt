@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.tanh
@@ -21,7 +22,8 @@ data class EditParams(
     val filter: Float = .5f,
     val reverse: Boolean = false,
     val normalize: Boolean = false,
-    // ADSR envelope; off at attack 0, decay 0, sustain 1, release 0.
+    // ADSR envelope between the flags; attack, decay and release are shares of that part
+    // (attack + decay + release <= 1). Off at attack 0, decay 0, sustain 1, release 0.
     val attack: Float = 0f,
     val decay: Float = 0f,
     val sustain: Float = 1f,
@@ -38,16 +40,7 @@ data class EditParams(
         else -> null
     }
     val isNeutral: Boolean get() = this == EditParams()
-    val attackMs: Float get() = attack * attack * 1000f     // 0..1 s
-    val decayMs: Float get() = decay * decay * 1000f        // 0..1 s
-    val releaseMs: Float get() = release * release * 2000f  // 0..2 s
     val hasEnvelope: Boolean get() = attack > 0f || decay > 0f || sustain < 1f || release > 0f
-    fun envLabel(i: Int): String = when (i) {
-        0 -> "%.0f ms".format(attackMs)
-        1 -> "%.0f ms".format(decayMs)
-        2 -> "${(sustain * 100).toInt()}%"
-        else -> "%.0f ms".format(releaseMs)
-    }
 
     fun label(i: Int): String = when (i) {
         0 -> "%+.1f dB".format(gainDb)
@@ -60,14 +53,17 @@ data class EditParams(
 }
 
 object Dsp {
-    /** The edited sound: start, reverse, tune, stretch, filter, drive, gain, normalize. */
-    fun edit(src: FloatArray, rate: Int, p: EditParams): FloatArray {
+    /**
+     * The edited sound: start, reverse, tune, stretch, filter, envelope (on the part between
+     * [from] and [to], fractions of the result), drive, gain, normalize.
+     */
+    fun edit(src: FloatArray, rate: Int, p: EditParams, from: Float = 0f, to: Float = 1f): FloatArray {
         var x = src.copyOfRange((src.size * p.startFraction).toInt().coerceIn(0, src.size), src.size)
         if (p.reverse) x.reverse()
         if (p.semitones != 0) x = resample(x, 2f.pow(p.semitones / 12f))
         if (abs(p.stretchFactor - 1f) > .01f) x = stretch(x, p.stretchFactor, rate)
         p.filterHz?.let { hz -> x = if (hz < 0) biquad(x, rate, -hz, lowPass = true) else biquad(x, rate, hz, lowPass = false) }
-        if (p.hasEnvelope) envelope(x, rate, p)
+        if (p.hasEnvelope) envelope(x, p, from, to)
         if (p.drive > 0f) x = drive(x, p.drive)
         if (p.gainDb != 0f) {
             val g = 10f.pow(p.gainDb / 20f)
@@ -79,22 +75,27 @@ object Dsp {
     }
 
     /**
-     * ADSR on a one-shot sound, in place: rises over the attack, falls to the sustain level
-     * over the decay, holds, and fades to silence over the last release time of the sound.
+     * ADSR, in place, on the part of [x] between [from] and [to] (fractions): rises over the
+     * attack, falls to the sustain level over the decay, holds, and fades to silence over the
+     * release at the end of the part. Outside the part the sound is left alone.
      */
-    fun envelope(x: FloatArray, rate: Int, p: EditParams) {
-        val n = x.size
-        val a = (p.attackMs / 1000f * rate).toInt()
-        val d = (p.decayMs / 1000f * rate).toInt()
-        val r = (p.releaseMs / 1000f * rate).toInt().coerceAtMost(n)
+    fun envelope(x: FloatArray, p: EditParams, from: Float = 0f, to: Float = 1f) {
+        val i0 = (min(from, to).coerceIn(0f, 1f) * x.size).toInt()
+        val i1 = (max(from, to).coerceIn(0f, 1f) * x.size).toInt()
+        val len = i1 - i0
+        if (len <= 0) return
+        val a = p.attack.coerceIn(0f, 1f)
+        val d = p.decay.coerceIn(0f, 1f - a)
+        val r = p.release.coerceIn(0f, 1f)
         val s = p.sustain.coerceIn(0f, 1f)
-        for (i in 0 until n) {
+        for (i in i0 until i1) {
+            val t = (i - i0).toFloat() / len
             var g = when {
-                i < a -> i.toFloat() / a
-                i < a + d -> 1f - (1f - s) * (i - a).toFloat() / d
+                t < a -> t / a
+                t < a + d -> 1f - (1f - s) * (t - a) / d
                 else -> s
             }
-            if (r > 0 && i >= n - r) g *= (n - i).toFloat() / r
+            if (r > 0f && t >= 1f - r) g *= (1f - t) / r
             x[i] *= g
         }
     }

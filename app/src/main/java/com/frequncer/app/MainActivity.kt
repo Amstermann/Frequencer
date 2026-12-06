@@ -161,6 +161,9 @@ class MainActivity : ComponentActivity() {
     // Edit page: settings, the sound they apply to, the result on screen, and the My sounds
     // file the sound was opened from (for its stars).
     private var editParams by mutableStateOf(EditParams())
+    // The flags (fractions) the envelope was last rendered between.
+    private var editRegion = 0f to 1f
+    private var flagDragging by mutableStateOf(false)
     private var editSource: Sound? = null
     private var editResult: Sound? = null
     private var editFile by mutableStateOf<java.io.File?>(null)
@@ -702,9 +705,11 @@ class MainActivity : ComponentActivity() {
         editSource = base
         editParams = p
         editJob?.cancel()
+        val region = startLoc to endLoc
+        editRegion = region
         editJob = uiScope.launch {
             delay(150)
-            val data = withContext(Dispatchers.Default) { Dsp.edit(base.samples, base.sampleRate, p) }
+            val data = withContext(Dispatchers.Default) { Dsp.edit(base.samples, base.sampleRate, p, region.first, region.second) }
             val result = Sound(if (p.isNeutral) base.name else "${base.name} (edited)", data, base.sampleRate)
             val wasPlaying = samplePlaying
             NativeAudio.stopSample()
@@ -1304,10 +1309,11 @@ class MainActivity : ComponentActivity() {
                         NativeAudio.setSampleRange(startLoc, endLoc)
                     },
                     onSeek = { moveCue(it) },
-                    onDragStart = { locatorsBeforeDrag = startLoc to endLoc },
+                    onDragStart = { locatorsBeforeDrag = startLoc to endLoc; flagDragging = true },
                     onDragEnd = {
                         val before = locatorsBeforeDrag
                         locatorsBeforeDrag = null
+                        flagDragging = false
                         // A moved start flag snaps to the attack and keeps the loop length.
                         if (before != null && before.first != startLoc) fitLoop(s, snap = true)
                         val after = startLoc to endLoc
@@ -1316,6 +1322,12 @@ class MainActivity : ComponentActivity() {
                                 { applyLocators(before.first, before.second) }, { applyLocators(after.first, after.second) })
                         }
                     },
+                    // Edit: the ADSR lives on the wave, between the flags.
+                    envelope = if (page == Page.EDIT) editParams.let { p ->
+                        WaveEnvelope(p.attack, p.decay, p.sustain, p.release, MaterialTheme.colorScheme.primary,
+                            onDrag = { a, d, su, r -> editParams = editParams.copy(attack = a, decay = d, sustain = su, release = r) },
+                            onDragEnd = { applyEdit(editParams) })
+                    } else null,
                 )
                 }
                 if (vertical) {
@@ -1350,6 +1362,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 if (page == Page.EDIT) {
+                    // Flags moved: the envelope follows them (once they are let go).
+                    LaunchedEffect(startLoc, endLoc, flagDragging) {
+                        if (!flagDragging && editParams.hasEnvelope && s === editResult &&
+                            editRegion != (startLoc to endLoc)) applyEdit(editParams)
+                    }
                     // Another sound opened: start again from neutral settings.
                     LaunchedEffect(s) {
                         if (s !== editResult) {

@@ -79,6 +79,51 @@ class PeakSummary(val samples: FloatArray) {
 enum class Locator { START, END }
 
 /**
+ * An ADSR drawn on the wave between the flags, with 3 dots to drag: the attack peak (x only),
+ * the end of the decay (x and sustain level) and the start of the release (x and sustain level).
+ * Times are shares of the flag region; [onDrag] gets the new values, [onDragEnd] when let go.
+ */
+class WaveEnvelope(
+    val attack: Float,
+    val decay: Float,
+    val sustain: Float,
+    val release: Float,
+    val color: Color,
+    val onDrag: (attack: Float, decay: Float, sustain: Float, release: Float) -> Unit,
+    val onDragEnd: () -> Unit,
+) {
+    /** The dots as (share of the region, level 0..1). */
+    fun dots(): List<Offset> = listOf(
+        Offset(attack, 1f),
+        Offset(attack + decay, sustain),
+        Offset(1f - release, sustain),
+    )
+
+    /** Values after dot [i] is moved to [x] (share of the region) and [level]. */
+    fun moved(i: Int, x: Float, level: Float) {
+        val xs = x.coerceIn(0f, 1f)
+        val lv = level.coerceIn(0f, 1f)
+        val decayEnd = attack + decay
+        val releaseStart = 1f - release
+        when (i) {
+            // Attack pushes the decay end along but no further than the release start.
+            0 -> {
+                val a = min(xs, releaseStart)
+                onDrag(a, max(decayEnd, a) - a, sustain, release)
+            }
+            1 -> {
+                val e = xs.coerceIn(attack, releaseStart)
+                onDrag(attack, e - attack, lv, release)
+            }
+            else -> {
+                val r = xs.coerceIn(decayEnd, 1f)
+                onDrag(attack, decay, lv, 1f - r)
+            }
+        }
+    }
+}
+
+/**
  * Waveform with start/end locators and a playhead.
  * - One finger near a locator drags it; one finger elsewhere scrolls when zoomed in.
  * - Two fingers pinch to zoom and drag to scroll.
@@ -104,6 +149,8 @@ fun WaveformEditor(
     parts: List<Triple<Float, Float, Color>> = emptyList(),
     // Height of the wave strip (its width when it is turned on its side with [verticalTrack]).
     thickness: Dp = 180.dp,
+    // ADSR dots drawn and dragged on the wave between the flags (Edit page).
+    envelope: WaveEnvelope? = null,
 ) {
     val summary = remember(samples) { PeakSummary(samples) }
     // Visible window: [viewStart, viewStart + 1/zoom]. Reset when the sound changes.
@@ -119,6 +166,8 @@ fun WaveformEditor(
     val seek by rememberUpdatedState(onSeek)
     val dragStart by rememberUpdatedState(onDragStart)
     val dragEnd by rememberUpdatedState(onDragEnd)
+    val env by rememberUpdatedState(envelope)
+    val pad = with(LocalDensity.current) { 10.dp.toPx() }
 
     fun clampView() {
         viewStart = viewStart.coerceIn(0f, 1f - 1f / zoom)
@@ -136,11 +185,24 @@ fun WaveformEditor(
                     fun fracAt(x: Float) = (viewStart + x / width / zoom).coerceIn(0f, 1f)
                     fun xOf(frac: Float) = (frac - viewStart) * zoom * width
 
+                    // ADSR dots come first: the ones under the finger (several when they meet).
+                    val e0 = env
+                    val height = size.height.toFloat()
+                    fun dotPos(d: Offset) = Offset(
+                        xOf(currentStart + d.x * (currentEnd - currentStart)),
+                        pad + (1f - d.y) * (height - 2 * pad),
+                    )
+                    val dotDist = e0?.dots()?.map { (dotPos(it) - down.position).getDistance() }.orEmpty()
+                    val nearest = dotDist.minOrNull()
+                    val dotCandidates = if (nearest != null && nearest <= grabRadius)
+                        dotDist.indices.filter { dotDist[it] <= nearest + 4f } else emptyList()
+                    var dot = -1
+
                     // Which locator (if any) the finger landed on.
                     val dStart = abs(down.position.x - xOf(currentStart))
                     val dEnd = abs(down.position.x - xOf(currentEnd))
                     var dragging: Locator? = when {
-                        min(dStart, dEnd) > grabRadius -> null
+                        dotCandidates.isNotEmpty() || min(dStart, dEnd) > grabRadius -> null
                         dStart <= dEnd -> Locator.START
                         else -> Locator.END
                     }
@@ -173,7 +235,23 @@ fun WaveformEditor(
                         } else if (pressed.size == 1) {
                             val change = pressed[0]
                             val target = dragging
-                            if (target != null) {
+                            val e = env
+                            if (dotCandidates.isNotEmpty() && dot < 0) {
+                                // Dots on top of each other: the way the finger moves picks one.
+                                val m = change.position - down.position
+                                dot = when {
+                                    0 in dotCandidates && 1 in dotCandidates ->
+                                        if (abs(m.y) > abs(m.x)) 1 else 0
+                                    1 in dotCandidates && 2 in dotCandidates -> if (m.x > 0) 2 else 1
+                                    else -> dotCandidates.minBy { dotDist[it] }
+                                }
+                            }
+                            if (dot >= 0 && e != null) {
+                                val span = currentEnd - currentStart
+                                if (span > 0f) e.moved(dot,
+                                    (fracAt(change.position.x) - currentStart) / span,
+                                    1f - (change.position.y - pad) / (height - 2 * pad))
+                            } else if (target != null) {
                                 if (!dragStarted) {
                                     dragStarted = true
                                     dragStart()
@@ -187,6 +265,7 @@ fun WaveformEditor(
                         }
                     } while (event.changes.any { it.pressed })
                     if (dragStarted) dragEnd()
+                    if (dot >= 0) env?.onDragEnd?.invoke()
                     if (isTap) seek(fracAt(down.position.x))
                 }
             },
@@ -260,6 +339,30 @@ fun WaveformEditor(
         }
         locator(start, Color(0xFF4CAF50))
         locator(end, Color(0xFFE53935))
+
+        // ADSR: shaded under a line from the green flag to the red one, with its 3 dots.
+        envelope?.let { e ->
+            val top = pad
+            val span = h - 2 * pad
+            fun at(d: Offset) = Offset(xOf(start + d.x * (end - start)), top + (1f - d.y) * span)
+            val dots = e.dots().map(::at)
+            val p0 = if (e.attack > 0f) at(Offset(0f, 0f)) else at(Offset(0f, 1f))
+            val p1 = if (e.release > 0f) at(Offset(1f, 0f)) else at(Offset(1f, e.sustain))
+            val line = listOf(p0) + dots + p1
+            val path = androidx.compose.ui.graphics.Path().apply {
+                moveTo(line[0].x, line[0].y)
+                line.drop(1).forEach { lineTo(it.x, it.y) }
+            }
+            val fill = androidx.compose.ui.graphics.Path().apply {
+                addPath(path)
+                lineTo(p1.x, top + span)
+                lineTo(p0.x, top + span)
+                close()
+            }
+            drawPath(fill, e.color.copy(alpha = 0.18f))
+            drawPath(path, e.color, style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()))
+            dots.forEach { drawCircle(Color.White, 7.dp.toPx(), it) }
+        }
 
         // Playhead.
         if (playhead >= 0f) {
