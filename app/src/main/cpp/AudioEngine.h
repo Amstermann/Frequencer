@@ -18,6 +18,9 @@
 class AudioEngine : public oboe::AudioStreamDataCallback,
                     public oboe::AudioStreamErrorCallback {
 public:
+    // Pad hits ring on, and a sample changed while one sounds waits for the next hit.
+    AudioEngine() { for (auto& p : pads_) p.setPadMode(true); }
+
     bool start();
     void stop();
     void setToneOn(bool on) { osc_.setOn(on); }

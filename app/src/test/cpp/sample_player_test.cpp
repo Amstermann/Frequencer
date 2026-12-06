@@ -175,6 +175,53 @@ static void testPanAndStereo() {
     std::printf("pan turns the far side down; stereo samples keep left and right\n");
 }
 
+static void testPadModeNoCut() {
+    // A sound of 1s, then a new sample loaded mid-hit, then the next hit.
+    SamplePlayer s;
+    s.setPadMode(true);
+    s.setSample(std::vector<float>(100, 1.0f));
+    s.play();
+    std::vector<float> out(2 * 30, 0.0f);
+    s.render(out.data(), 30, 2);                     // old hit at 30 of 100
+    s.setSample(std::vector<float>(50, 0.5f));      // waits: nothing is cut
+    std::fill(out.begin(), out.end(), 0.0f);
+    s.render(out.data(), 30, 2);
+    assert(out[0] == 1.0f && out[58] == 1.0f);       // the old hit plays on
+    s.setGain(1.0f);
+    s.play();                                        // next hit: the new sample, old one rings on
+    std::fill(out.begin(), out.end(), 0.0f);
+    s.render(out.data(), 30, 2);
+    assert(std::fabs(out[0] - 1.5f) < 1e-6f);        // tail 1.0 + new 0.5 blend
+    std::vector<float> more(2 * 60, 0.0f);
+    s.render(more.data(), 60, 2);
+    assert(std::fabs(more[2 * 9] - 1.5f) < 1e-6f);   // tail ends at 100 (60+30+10)
+    assert(std::fabs(more[2 * 10] - 0.5f) < 1e-6f);  // then only the new sample
+    assert(more[2 * 20] == 0.0f);                    // new sample (50) done
+    // Retrigger of the same sample also lets the earlier hit ring on.
+    SamplePlayer r;
+    r.setPadMode(true);
+    r.setSample(std::vector<float>(100, 1.0f));
+    r.play();
+    std::vector<float> o(40, 0.0f);
+    r.render(o.data(), 40, 1);
+    r.play();
+    std::fill(o.begin(), o.end(), 0.0f);
+    r.render(o.data(), 40, 1);
+    assert(o[0] == 2.0f);
+    // Stop silences the tail too.
+    r.stop();
+    std::fill(o.begin(), o.end(), 0.0f);
+    r.render(o.data(), 40, 1);
+    assert(o[0] == 0.0f);
+    // Not playing: a new sample applies at once.
+    r.setSample(std::vector<float>(10, 0.25f));
+    r.play();
+    std::fill(o.begin(), o.end(), 0.0f);
+    r.render(o.data(), 40, 1);
+    assert(o[0] == 0.25f && o[10] == 0.0f);
+    std::puts("pad mode: old hits ring on and blend; a new sample waits for the next hit");
+}
+
 int main() {
     testResampler();
     testPlayer();
@@ -183,5 +230,6 @@ int main() {
     std::puts("Resampler and SamplePlayer tests passed");
     testLoop();
     testPanAndStereo();
+    testPadModeNoCut();
     return 0;
 }
