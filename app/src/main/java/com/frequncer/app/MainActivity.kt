@@ -720,7 +720,22 @@ class MainActivity : ComponentActivity() {
             editResult = result
             sound = result
             if (wasPlaying) NativeAudio.playSample()
+            editOpen?.kitPad?.let { onPad(it) }
         }
+    }
+
+    /** The flags (fractions) last put on the kit pad being edited. */
+    private var padRegion = 0f to 1f
+
+    /** A kit pad open in Edit plays what you hear in Edit: the edited sound between the flags. */
+    private fun onPad(pad: Int) {
+        val s = sound ?: return
+        val a = (startLoc * s.samples.size).toInt().coerceIn(0, s.samples.size)
+        val b = (endLoc * s.samples.size).toInt().coerceIn(a, s.samples.size)
+        if (b - a < 16) return
+        padRegion = startLoc to endLoc
+        val name = drumMachine.kit.getOrNull(pad)?.name ?: s.name
+        drumMachine.setSound(pad, KitSound(name, s.samples.copyOfRange(a, b), s.sampleRate))
     }
 
     /** Renders the FX page's noise reduction and effects onto the sound and plays the result. */
@@ -878,14 +893,6 @@ class MainActivity : ComponentActivity() {
         applyLocators(st.start, st.end)
         NativeAudio.setSampleLoop(loopOn)
         moveCue(st.cue)
-    }
-
-    /** Puts the edited sound back on the kit pad it came from (undoable). */
-    private fun putBackOnPad(pad: Int) {
-        val s = sound ?: return
-        val t = DrumType.entries[pad]
-        drumMachine.edit("Edited ${t.label}") { drumMachine.setSound(pad, KitSound(s.name, s.samples, s.sampleRate)) }
-        status = "${t.label} pad now plays the edited sound"
     }
 
     /** The "with effects" choice for Save and exports (the same one as on the FX page). */
@@ -1093,7 +1100,6 @@ class MainActivity : ComponentActivity() {
                             Page.HOME -> HomePage(homeBeats, drumMachine) { status = it }
                             Page.FX -> FxPage(fxState, sound != null, fxBusy, { applyFx(it) }) { bakeFx() }
                             Page.SOUNDS -> {
-                                Text("My sounds", style = MaterialTheme.typography.headlineSmall)
                                 MySoundsScreen(library, drumMachine, onOpen = { f ->
                                     runCatching { library.load(f) }.onSuccess {
                                         pickFile(f, it)
@@ -1102,7 +1108,6 @@ class MainActivity : ComponentActivity() {
                                 }, onPick = { f, k -> pickFile(f, k) }) { status = it }
                             }
                             Page.DRUMS -> {
-                                Text("Drums", style = MaterialTheme.typography.headlineSmall)
                                 DrumMachineScreen(drumMachine, onPick = { pickPad(it) }) { status = it }
                                 sound?.let { s -> MusicSection(s, Page.DRUMS) {} }
                             }
@@ -1241,8 +1246,6 @@ class MainActivity : ComponentActivity() {
             modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(page.label, style = MaterialTheme.typography.headlineSmall)
-
             if (page == Page.SOUND) {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = { pickFile.launch(arrayOf("audio/*")) }, enabled = !recording) {
@@ -1343,8 +1346,8 @@ class MainActivity : ComponentActivity() {
                         .format(startLoc * s.seconds, endLoc * s.seconds),
                     style = MaterialTheme.typography.bodySmall,
                 )
-                // Nudge the flags 10 ms at a time.
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                // Nudge the flags 10 ms at a time (not on Edit: Home has the beat nudge instead).
+                if (page != Page.EDIT) Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Green", color = Color(0xFF3FB950), style = MaterialTheme.typography.bodySmall)
                     OutlinedButton(onClick = { nudge(true, -10) }, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("◀") }
                     OutlinedButton(onClick = { nudge(true, 10) }, contentPadding = PaddingValues(horizontal = 10.dp)) { Text("▶") }
@@ -1364,8 +1367,10 @@ class MainActivity : ComponentActivity() {
                 if (page == Page.EDIT) {
                     // Flags moved: the envelope follows them (once they are let go).
                     LaunchedEffect(startLoc, endLoc, flagDragging) {
-                        if (!flagDragging && editParams.hasEnvelope && s === editResult &&
-                            editRegion != (startLoc to endLoc)) applyEdit(editParams)
+                        if (flagDragging) return@LaunchedEffect
+                        if (editParams.hasEnvelope && s === editResult && editRegion != (startLoc to endLoc)) applyEdit(editParams)
+                        else if (editOpen?.kitPad != null && padRegion != (startLoc to endLoc) &&
+                            (editResult != null || startLoc > 0f || endLoc < 1f)) editOpen?.kitPad?.let { onPad(it) }
                     }
                     // Another sound opened: start again from neutral settings.
                     LaunchedEffect(s) {
@@ -1376,11 +1381,8 @@ class MainActivity : ComponentActivity() {
                             if (editOpen == null && editFile?.let { f -> s.name == f.nameWithoutExtension } != true) editFile = null
                         }
                     }
-                    editOpen?.let { p ->
+                    editOpen?.let {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            p.kitPad?.let { pad ->
-                                Button(onClick = { putBackOnPad(pad) }) { Text("Put on ${DrumType.entries[pad].label} pad") }
-                            }
                             OutlinedButton(onClick = { editPick = null }) { Text("Edit the song instead") }
                         }
                     }

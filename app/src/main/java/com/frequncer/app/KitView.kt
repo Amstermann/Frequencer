@@ -58,6 +58,7 @@ fun KitPads(dm: DrumMachine, library: SoundLibrary, onPick: (Int) -> Unit = {}, 
                                         runCatching { library.load(f) }.onSuccess {
                                             dm.edit("Swap ${t.label}") { dm.setSound(i, it) }
                                             dm.hit(i)
+                                            onPick(i)  // the new sound is the one Edit opens
                                         }.onFailure { onStatus("Could not load ${f.name}: ${it.message}") }
                                     }
                                 },

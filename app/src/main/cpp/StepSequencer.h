@@ -68,6 +68,12 @@ public:
         current_.store(-1);
     }
     bool isPlaying() const { return playing_.load(); }
+    // Moves the beat [ms] later (or earlier when negative) from the next buffer on, to line
+    // it up with something else playing.
+    void nudge(float ms) {
+        float cur = nudgeMs_.load();
+        while (!nudgeMs_.compare_exchange_weak(cur, cur + ms)) {}
+    }
     // Step being heard now (for the UI), or -1 when stopped.
     int currentStep() const { return current_.load(); }
 
@@ -88,6 +94,7 @@ public:
         }
         const bool feel = feelOn_.load();
         const double msToFrames = sampleRate / 1000.0;
+        next_ += nudgeMs_.exchange(0.0f) * msToFrames;
         const double lead = feel ? kMaxShiftMs * msToFrames : 0.0;
         while (next_ < numFrames) {
             const double off = feel ? offsetMs_[step_].load() * msToFrames : 0.0;
@@ -126,6 +133,7 @@ private:
     std::array<std::array<std::atomic<float>, kSteps>, kRows> userVelocity_;
     std::array<std::atomic<float>, kSteps> offsetMs_;
     std::atomic<bool> feelOn_{false};
+    std::atomic<float> nudgeMs_{0.0f};
     // Steps whose time has been worked out but not reached yet (audio thread only).
     struct Pending {
         double at;

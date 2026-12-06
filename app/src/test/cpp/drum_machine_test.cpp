@@ -189,9 +189,24 @@ void testLoopAndWav() {
     std::puts("loop wraps seamlessly; WAV header and samples right");
 }
 
+void testNudge() {
+    // 120 BPM at 1000 Hz: a step every 125 frames; a 20 ms nudge moves the next steps 20 frames later.
+    StepSequencer seq;
+    seq.setBpm(120);
+    seq.play();
+    std::vector<int> at;
+    seq.process(100, 1000, [&](int f, int) { at.push_back(f); });
+    seq.nudge(20);
+    seq.process(100, 1000, [&](int f, int) { at.push_back(100 + f); });
+    seq.nudge(-10);
+    seq.process(200, 1000, [&](int f, int) { at.push_back(200 + f); });
+    assert(at.size() == 4 && at[0] == 0 && at[1] == 145 && at[2] == 260 && at[3] == 385);
+    std::puts("nudge moves the beat later and earlier");
+}
 }  // namespace
 
 int main() {
+    testNudge();
     testSequencer();
     testFeel();
     testMidi();

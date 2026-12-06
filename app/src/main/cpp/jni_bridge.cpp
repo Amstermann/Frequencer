@@ -341,6 +341,11 @@ Java_com_frequncer_app_NativeAudio_seqStop(JNIEnv*, jobject) {
     if (engine) engine->sequencer().stop();
 }
 
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_seqNudge(JNIEnv*, jobject, jfloat ms) {
+    if (engine) engine->sequencer().nudge(ms);
+}
+
 JNIEXPORT jint JNICALL
 Java_com_frequncer_app_NativeAudio_seqCurrentStep(JNIEnv*, jobject) {
     return engine ? engine->sequencer().currentStep() : -1;

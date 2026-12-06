@@ -73,10 +73,6 @@ private fun ComingNote(text: String) {
     )
 }
 
-@Composable
-private fun PageTitle(title: String) {
-    Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-}
 
 /**
  * One reel, as in the H6 preview: its name (tap to lock it from Spin, a lock shows), the value
@@ -289,6 +285,12 @@ fun HomePage(home: HomeBeats, dm: DrumMachine, onStatus: (String) -> Unit) {
             else -> "As the mood"
         }, size = 80)
         Dial("Tempo", home.tempo, { home.tempo = it }, "${home.bpm} BPM", size = 80)
+    }
+    // Nudge the beat earlier or later, 10 ms a tap, to line it up with other music.
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(onClick = { NativeAudio.seqNudge(-10f) }, modifier = Modifier.weight(1f)) { Text("◀ Earlier") }
+        Text("Nudge", style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick = { NativeAudio.seqNudge(10f) }, modifier = Modifier.weight(1f)) { Text("Later ▶") }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Use my sounds", modifier = Modifier.weight(1f))
@@ -506,7 +508,6 @@ private fun XYPad(label: String, pad: PadState, color: Color, onMove: (Float, Fl
 @Composable
 fun FxPage(state: FxState, hasSound: Boolean, busy: Boolean, onState: (FxState) -> Unit, onApply: () -> Unit) {
     var picked by remember { mutableStateOf<String?>(null) }
-    PageTitle("Effects")
     Text("Plays through the effects:", fontSize = 12.sp, color = LocalAppColors.current.muted)
     FX_SOURCES.chunked(2).forEachIndexed { r, pair ->
         Row(verticalAlignment = Alignment.CenterVertically) {
