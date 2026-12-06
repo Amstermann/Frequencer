@@ -31,6 +31,11 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -100,54 +105,84 @@ fun Dial(label: String, value: Float, onChange: (Float) -> Unit, valueText: Stri
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun HomePage() {
-    var mood by remember { mutableIntStateOf(3) }
-    var energy by remember { mutableFloatStateOf(.75f) }
-    var tempo by remember { mutableFloatStateOf(.5f) }
-    var mySounds by remember { mutableStateOf(true) }
-    val moods = listOf("Chill" to 0xFF56C2D6, "Hype" to 0xFFE5534B, "Dark" to 0xFFB07CE8, "Lo-fi" to 0xFFF0A13C, "Boom bap" to 0xFFE6D84A, "House" to 0xFF5BBF6A)
+fun HomePage(home: HomeBeats, dm: DrumMachine, onStatus: (String) -> Unit) {
+    val scope = rememberCoroutineScope()
+    // Energy remakes the beat a moment after the dial stops; Tempo just changes the speed.
+    LaunchedEffect(home.energy) {
+        if (!home.made || home.energy == home.madeEnergy) return@LaunchedEffect
+        kotlinx.coroutines.delay(300)
+        onStatus(home.make())
+    }
+    LaunchedEffect(home.bpm) { if (home.made) dm.changeBpm(home.bpm.toFloat()) }
     PageTitle("Home")
-    ComingNote("Preview: one-tap beats arrive in step 3. Moods, reels, Spin and the dials don't make sound yet.")
-    Text("Pick a mood", color = LocalAppColors.current.muted, fontSize = 12.sp)
-    moods.chunked(3).forEach { rowMoods ->
+    Text("Tap a mood for an instant beat", color = LocalAppColors.current.muted, fontSize = 12.sp)
+    home.moods.chunked(3).forEach { rowMoods ->
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            rowMoods.forEach { (name, col) ->
-                val i = moods.indexOfFirst { it.first == name }
+            rowMoods.forEach { m ->
+                val i = home.moods.indexOf(m)
                 Box(
-                    Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(14.dp)).background(Color(col))
-                        .then(if (i == mood) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(14.dp)) else Modifier)
-                        .clickable { mood = i },
+                    Modifier.weight(1f).height(54.dp).clip(RoundedCornerShape(14.dp)).background(Color(m.colour))
+                        .then(if (i == home.mood && home.made) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(14.dp)) else Modifier)
+                        .clickable {
+                            home.pickMood(i)
+                            onStatus(home.make())
+                        },
                     contentAlignment = Alignment.Center,
-                ) { Text(name, color = Color(0xFF16181C), fontWeight = FontWeight.ExtraBold) }
+                ) { Text(m.name, color = Color(0xFF16181C), fontWeight = FontWeight.ExtraBold) }
             }
         }
     }
+    // Reels: tap one to turn it, or Spin for all three.
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf("Kit" to "Dusty", "Groove" to "Swing", "FX" to "Tape").forEach { (lab, v) ->
+        listOf(Triple("Kit", home.kits, home.kit), Triple("Groove", home.grooves, home.groove), Triple("FX", home.fxs, home.fx)).forEachIndexed { k, (lab, list, idx) ->
             Column(
-                Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(8.dp),
+                Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+                    .clickable {
+                        when (k) {
+                            0 -> home.kit = (home.kit + 1) % list.size
+                            1 -> home.groove = (home.groove + 1) % list.size
+                            else -> home.fx = (home.fx + 1) % list.size
+                        }
+                        onStatus(home.make())
+                    }
+                    .padding(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(lab, fontSize = 11.sp, color = LocalAppColors.current.muted)
-                Text(v, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                Text(list[idx], fontWeight = FontWeight.ExtraBold, maxLines = 1, modifier = Modifier.padding(top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp))
                     .background(MaterialTheme.colorScheme.primary).padding(6.dp), color = MaterialTheme.colorScheme.onPrimary)
             }
         }
     }
-    Button(onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth().height(60.dp)) { Text("Spin", fontSize = 22.sp) }
+    Button(onClick = { home.spin(); onStatus(home.make()) }, modifier = Modifier.fillMaxWidth().height(60.dp)) { Text("Spin", fontSize = 22.sp) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-        Dial("Energy", energy, { energy = it }, "${(energy * 100).roundToInt()}%")
-        Dial("Tempo", tempo, { tempo = it }, "${(70 + tempo * 110).roundToInt()} BPM")
+        Dial("Energy", home.energy, { home.energy = it }, "${(home.energy * 100).roundToInt()}%")
+        Dial("Tempo", home.tempo, { home.tempo = it }, "${home.bpm} BPM")
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Use my sounds", modifier = Modifier.weight(1f))
-        Switch(checked = mySounds, onCheckedChange = { mySounds = it })
+        Switch(checked = home.mySounds, onCheckedChange = {
+            home.mySounds = it
+            if (home.made) onStatus(home.make())
+        })
     }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.weight(1f)) { Text("Again") }
-        Button(onClick = {}, enabled = false, modifier = Modifier.weight(1f)) { Text("Keep") }
-        OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.weight(1f)) { Text("Export") }
+        OutlinedButton(onClick = { onStatus(home.again()) }, enabled = home.made, modifier = Modifier.weight(1f)) { Text("Again") }
+        Button(onClick = {
+            onStatus(runCatching { "Kept as ${dm.saveKit().name} (in Drums > saved kits)" }.getOrElse { "Could not keep it: ${it.message}" })
+        }, enabled = home.made, modifier = Modifier.weight(1f)) { Text("Keep") }
+        OutlinedButton(onClick = {
+            onStatus("Exporting...")
+            scope.launch {
+                onStatus(try {
+                    "Beat saved to " + withContext(Dispatchers.IO) { dm.exportAudio(2) }
+                } catch (e: Throwable) {
+                    "Export failed: ${e.message}"
+                })
+            }
+        }, enabled = home.made, modifier = Modifier.weight(1f)) { Text("Export") }
     }
+    Text("Stop in the bottom bar stops it. The beat is in the Drums page to change by hand.", fontSize = 11.sp, color = LocalAppColors.current.muted)
 }
 
 @Composable

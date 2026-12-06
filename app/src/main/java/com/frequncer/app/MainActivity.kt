@@ -123,6 +123,7 @@ class MainActivity : ComponentActivity() {
     // Undo / redo, 15 steps back: categories, locators, analyse results, drum machine edits.
     private val undo = UndoStack(15)
     private val drumMachine by lazy { DrumMachine(library, undo) }
+    private val homeBeats by lazy { HomeBeats(drumMachine, library) }
     // Why the app stopped last time (crash or killed), shown once so it can be reported.
     private var crashReport by mutableStateOf<String?>(null)
     // Start times of long jobs, for the elapsed / time-left display.
@@ -901,7 +902,7 @@ class MainActivity : ComponentActivity() {
                             Text(status, style = MaterialTheme.typography.bodySmall)
                         }
                         when (page) {
-                            Page.HOME -> HomePage()
+                            Page.HOME -> HomePage(homeBeats, drumMachine) { status = it }
                             Page.FX -> FxPage(fxState, sound != null, fxBusy) { applyFx(it) }
                             Page.SOUNDS -> {
                                 Text("My sounds", style = MaterialTheme.typography.headlineSmall)
