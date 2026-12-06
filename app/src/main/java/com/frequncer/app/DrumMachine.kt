@@ -162,14 +162,26 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
         return if (audible) ch.level else 0f
     }
 
-    /** The drum's sound at its mixer level. */
+    /** The drum's sound as the kit mixer sets it: tune, length (with a short fade) and level. */
     private fun mixed(i: Int): FloatArray {
-        val src = kit[i]?.samples ?: return FloatArray(0)
+        val sound = kit[i] ?: return FloatArray(0)
+        val ch = channels[i]
+        var x = sound.samples
+        if (ch.semitones != 0) x = Dsp.resample(x, Math.pow(2.0, ch.semitones / 12.0).toFloat())
+        if (ch.length < .999f && x.isNotEmpty()) {
+            val n = (x.size * ch.length).toInt().coerceIn(1, x.size)
+            val fade = minOf(n, sound.sampleRate / 200)   // 5 ms
+            x = x.copyOf(n)
+            for (k in 0 until fade) x[n - 1 - k] *= k.toFloat() / fade
+        }
         val g = gain(i)
-        return if (g == 1f) src else FloatArray(src.size) { (src[it] * g).coerceIn(-1f, 1f) }
+        return if (g == 1f) x else FloatArray(x.size) { (x[it] * g).coerceIn(-1f, 1f) }
     }
 
-    private fun loadPad(i: Int) = NativeAudio.loadPad(i, mixed(i), kit[i]?.sampleRate ?: 44100)
+    private fun loadPad(i: Int) {
+        NativeAudio.loadPad(i, mixed(i), kit[i]?.sampleRate ?: 44100)
+        NativeAudio.setPadPan(i, channels[i].pan)
+    }
 
     fun hit(i: Int) = NativeAudio.triggerPad(i)
 
@@ -280,7 +292,10 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
     fun exportAudio(bars: Int): String {
         val sounds = Array(types.size) { mixed(it) }
         val rates = IntArray(types.size) { kit[it]?.sampleRate ?: 44100 }
-        val loop = NativeAudio.renderDrumLoop(sounds, rates, rows.toIntArray(), bars, bpm, 44100)
+        // Loudness per row and step: the hi-hat velocity lane, everything else full.
+        val hat = DrumType.HIHAT.ordinal
+        val velocities = FloatArray(types.size * 16) { if (it / 16 == hat) hatVelocity[it % 16] else 1f }
+        val loop = NativeAudio.renderDrumLoop(sounds, rates, rows.toIntArray(), bars, bpm, 44100, velocities)
         val bytes = NativeAudio.encodeWav(loop, 44100)
         return library.export("Frequncer ${bpm.toInt()}bpm ${bars}bar ${stamp()}.wav", "audio/wav", bytes)
     }

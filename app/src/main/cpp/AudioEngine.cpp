@@ -35,6 +35,15 @@ bool AudioEngine::openStream() {
 void AudioEngine::loadSample(const float* data, size_t numFrames, int sampleRate) {
     std::lock_guard<std::mutex> guard(lock_);
     sourceSample_.assign(data, data + numFrames);
+    sourceRight_.clear();
+    sourceRate_ = sampleRate;
+    reloadSampleForStream();
+}
+
+void AudioEngine::loadSampleStereo(const float* left, const float* right, size_t numFrames, int sampleRate) {
+    std::lock_guard<std::mutex> guard(lock_);
+    sourceSample_.assign(left, left + numFrames);
+    sourceRight_.assign(right, right + numFrames);
     sourceRate_ = sampleRate;
     reloadSampleForStream();
 }
@@ -56,8 +65,11 @@ void AudioEngine::reloadSampleForStream() {
                                               padRates_[i], streamRate_));
     }
     if (sourceSample_.empty()) return;
-    player_.setSample(resampleLinear(sourceSample_.data(), sourceSample_.size(),
-                                     sourceRate_, streamRate_));
+    auto left = resampleLinear(sourceSample_.data(), sourceSample_.size(), sourceRate_, streamRate_);
+    std::vector<float> right;
+    if (sourceRight_.size() == sourceSample_.size())
+        right = resampleLinear(sourceRight_.data(), sourceRight_.size(), sourceRate_, streamRate_);
+    player_.setSample(std::move(left), std::move(right));
 }
 
 bool AudioEngine::start() {

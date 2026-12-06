@@ -32,6 +32,11 @@ object NativeAudio {
     /** One-shot pads (0..4 = kick, snare, hi-hat, crash, tom) that play over everything. */
     external fun loadPad(pad: Int, samples: FloatArray, sampleRate: Int)
     external fun triggerPad(pad: Int)
+    /** Pad balance, -1 left .. 1 right. */
+    external fun setPadPan(pad: Int, pan: Float)
+
+    /** A stereo sample (two channels of the same length) in place of the loaded one. */
+    external fun loadSampleStereo(left: FloatArray, right: FloatArray, sampleRate: Int)
 
     /**
      * Rebuilds each drum of a drum track from all its hits. Slow: call off the main thread.
@@ -73,7 +78,7 @@ object NativeAudio {
     external fun drumMidi(rows: IntArray, bars: Int, bpm: Float): ByteArray
 
     /** The pattern played with [sounds] (each at its rate in [rates]) as a seamless loop at [outRate]. */
-    external fun renderDrumLoop(sounds: Array<FloatArray>, rates: IntArray, rows: IntArray, bars: Int, bpm: Float, outRate: Int): FloatArray
+    external fun renderDrumLoop(sounds: Array<FloatArray>, rates: IntArray, rows: IntArray, bars: Int, bpm: Float, outRate: Int, velocities: FloatArray?): FloatArray
 
     /** Splits a mono sound into [drums, bass, other]. Slow: call off the main thread. */
     external fun separateStems(samples: FloatArray, sampleRate: Int): Array<FloatArray>

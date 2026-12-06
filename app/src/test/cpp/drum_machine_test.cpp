@@ -163,6 +163,18 @@ void testLoopAndWav() {
     for (float v : loop) peak = std::max(peak, std::fabs(v));
     assert(peak <= 0.98f + 1e-6f);  // turned down instead of clipping
 
+    // Velocities: row 2 (hi-hat) at 0.25 on step 4, everything else full.
+    std::array<std::vector<float>, kExportRows> hat;
+    hat[2] = std::vector<float>(10, 0.4f);
+    std::array<uint32_t, kExportRows> hatRows{};
+    hatRows[2] = 1u | (1u << 4);
+    std::vector<float> vel(kExportRows * 16, 1.0f);
+    vel[2 * 16 + 4] = 0.25f;
+    const auto soft = renderDrumLoop(hat, hatRows, 16, 1, 120.0f, sr, vel);
+    assert(std::fabs(soft[0] - 0.4f) < 1e-6f && std::fabs(soft[500] - 0.1f) < 1e-6f);
+    const auto full = renderDrumLoop(hat, hatRows, 16, 1, 120.0f, sr);
+    assert(std::fabs(full[500] - 0.4f) < 1e-6f);   // without velocities every hit is full
+
     const std::vector<float> s = {0.0f, 1.0f, -1.0f, 0.5f};
     const auto w = encodeWav16(s.data(), s.size(), 44100);
     assert(w.size() == 44 + 8);

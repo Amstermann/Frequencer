@@ -67,7 +67,7 @@ fun KitPads(dm: DrumMachine, library: SoundLibrary, onStatus: (String) -> Unit) 
                 }
             }
         }
-        StemMixer(types.map { it.label }, types.map { dm.channels[it.ordinal] }, types.map { Color(it.color) }) { k, ch ->
+        StemMixer(types.map { it.label }, types.map { dm.channels[it.ordinal] }, types.map { Color(it.color) }, listOf(TuneKnob, LengthKnob)) { k, ch ->
             dm.setChannel(types[k].ordinal, ch)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

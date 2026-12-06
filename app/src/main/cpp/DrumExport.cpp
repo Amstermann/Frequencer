@@ -116,7 +116,7 @@ std::vector<uint8_t> makeDrumMidi(const std::array<uint32_t, kExportRows>& rows,
 
 std::vector<float> renderDrumLoop(const std::array<std::vector<float>, kExportRows>& sounds,
                                   const std::array<uint32_t, kExportRows>& rows, int steps, int bars, float bpm,
-                                  int sampleRate) {
+                                  int sampleRate, const std::vector<float>& velocities) {
     if (steps <= 0 || bars <= 0 || sampleRate <= 0) return {};
     const double perStep = sampleRate * 60.0 / std::max(20.0f, bpm) / 4.0;
     const size_t len = static_cast<size_t>(std::llround(perStep * steps * bars));
@@ -127,7 +127,10 @@ std::vector<float> renderDrumLoop(const std::array<std::vector<float>, kExportRo
             for (int r = 0; r < kExportRows; ++r) {
                 if (!((rows[r] >> s) & 1u) || sounds[r].empty()) continue;
                 const size_t at = static_cast<size_t>(std::llround(perStep * (bar * steps + s)));
-                for (size_t i = 0; i < sounds[r].size(); ++i) out[(at + i) % len] += sounds[r][i];
+                const size_t vi = static_cast<size_t>(r * steps + s);
+                const float v = velocities.size() == static_cast<size_t>(kExportRows * steps)
+                                    ? std::clamp(velocities[vi], 0.0f, 1.0f) : 1.0f;
+                for (size_t i = 0; i < sounds[r].size(); ++i) out[(at + i) % len] += sounds[r][i] * v;
             }
     float peak = 0;
     for (float v : out) peak = std::max(peak, std::fabs(v));

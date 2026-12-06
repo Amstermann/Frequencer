@@ -652,12 +652,15 @@ class MainActivity : ComponentActivity() {
         mixJob?.cancel()
         mixJob = uiScope.launch {
             delay(200)
-            val data = withContext(Dispatchers.Default) { mixStems(parts.map { it.second.samples }, channels) }
+            val rate = parts[0].second.sampleRate
+            val (left, right) = withContext(Dispatchers.Default) { mixStemsStereo(parts.map { it.second.samples }, channels, rate) }
             if (stems.drop(1) != parts) return@launch  // new stems meanwhile
             val wasPlaying = samplePlaying
-            val mix = Sound("${parts[0].second.name.substringBeforeLast(" - ")} - Mix", data, parts[0].second.sampleRate)
+            // On screen (and for Trim, Save, Chop) the mix is mono; it plays in stereo with the pans.
+            val data = FloatArray(left.size) { (left[it] + right[it]) * .5f }
+            val mix = Sound("${parts[0].second.name.substringBeforeLast(" - ")} - Mix", data, rate)
             NativeAudio.stopSample()
-            NativeAudio.loadSample(mix.samples, mix.sampleRate)
+            NativeAudio.loadSampleStereo(left, right, rate)
             NativeAudio.setSampleRange(startLoc, endLoc)
             NativeAudio.setSampleLoop(loopOn)
             NativeAudio.setSampleCue(cue)
@@ -1258,8 +1261,8 @@ class MainActivity : ComponentActivity() {
                     StemColumns(stems, sound, startLoc, endLoc) { pickStem(it) }
                     val names = stems.drop(1).map { it.first }
                     LaunchedEffect(stems) { mixChannels = List(names.size) { MixChannel() } }
-                    Text("Mixer: drag a fader, double-tap it for 100%. Play plays the mix.", style = MaterialTheme.typography.bodySmall)
-                    StemMixer(names, mixChannels) { i, ch ->
+                    Text("Mixer: drag a fader or knob up and down, double-tap to reset. Play plays the mix.", style = MaterialTheme.typography.bodySmall)
+                    StemMixer(names, mixChannels, knobs = listOf(PanKnob, ToneKnob)) { i, ch ->
                         mixChannels = mixChannels.toMutableList().also { list ->
                             while (list.size < names.size) list.add(MixChannel())
                             list[i] = ch

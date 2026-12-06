@@ -35,7 +35,8 @@ std::vector<uint8_t> makeDrumMidi(const std::array<uint32_t, kExportRows>& rows,
 
 // The pattern played with these sounds (each mono, at `sampleRate`), `bars` bars long.
 // Ringing that runs past the end is wrapped round to the start, so the loop repeats
-// seamlessly. Turned down if it would clip.
+// seamlessly. Turned down if it would clip. [velocities], when it holds kExportRows x steps
+// values (row by row), sets each hit's loudness (0..1), e.g. the hi-hat velocity lane.
 std::vector<float> renderDrumLoop(const std::array<std::vector<float>, kExportRows>& sounds,
                                   const std::array<uint32_t, kExportRows>& rows, int steps, int bars, float bpm,
-                                  int sampleRate);
+                                  int sampleRate, const std::vector<float>& velocities = {});

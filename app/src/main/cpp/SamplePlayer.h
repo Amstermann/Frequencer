@@ -13,18 +13,25 @@
 // blocks or frees memory: if the UI thread holds the lock, that block is skipped.
 class SamplePlayer {
 public:
-    void setSample(std::vector<float> data) {
-        std::vector<float> old;
+    // [right], when given and as long as [data], makes the sample stereo (data is then the left).
+    void setSample(std::vector<float> data, std::vector<float> right = {}) {
+        std::vector<float> old, oldRight;
+        if (right.size() != data.size()) right.clear();
         {
             std::lock_guard<std::mutex> guard(lock_);
             playing_.store(false);
             position_ = 0;
             positionFrac_.store(-1.0f);
             old.swap(data_);
+            oldRight.swap(right_);
             data_ = std::move(data);
+            right_ = std::move(right);
         }
-        // `old` is freed here, outside the lock, on the calling (UI) thread.
+        // `old` and `oldRight` are freed here, outside the lock, on the calling (UI) thread.
     }
+
+    // Balance -1 (left) .. 1 (right); 0 plays both sides at full level.
+    void setPan(float p) { pan_.store(std::clamp(p, -1.0f, 1.0f)); }
 
     void setRange(float start, float end) {
         start = std::clamp(start, 0.0f, 1.0f);
@@ -77,14 +84,24 @@ public:
 
         const bool loop = looping_.load();
         const float gain = gain_.load();
+        const float pan = pan_.load();
+        const float gl = gain * std::min(1.0f, 1.0f - pan);
+        const float gr = gain * std::min(1.0f, 1.0f + pan);
+        const bool stereo = !right_.empty();
         const size_t loopStart = std::min(end, static_cast<size_t>(startFrac_.load() * static_cast<float>(size)));
         for (int i = 0; i < numFrames; ++i, ++position_) {
             if (position_ >= end) {
                 if (!loop || end <= loopStart) break;
                 position_ = loopStart;
             }
-            const float s = data_[position_] * gain;
-            for (int c = 0; c < channels; ++c) out[i * channels + c] += s;
+            const float l = data_[position_];
+            if (channels >= 2) {
+                out[i * channels] += l * gl;
+                out[i * channels + 1] += (stereo ? right_[position_] : l) * gr;
+                for (int c = 2; c < channels; ++c) out[i * channels + c] += l * gain;
+            } else {
+                out[i] += (stereo ? .5f * (l + right_[position_]) : l) * gain;
+            }
         }
         if (position_ >= end && !(loop && end > loopStart)) {
             playing_.store(false);
@@ -97,11 +114,13 @@ public:
 private:
     std::mutex lock_;
     std::vector<float> data_;
+    std::vector<float> right_;
     size_t position_ = 0;
     std::atomic<bool> playing_{false};
     std::atomic<bool> restart_{false};
     std::atomic<bool> looping_{false};
     std::atomic<float> gain_{1.0f};
+    std::atomic<float> pan_{0.0f};
     std::atomic<float> startFrac_{0.0f};
     std::atomic<float> endFrac_{1.0f};
     std::atomic<float> positionFrac_{-1.0f};

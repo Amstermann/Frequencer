@@ -23,6 +23,8 @@ public:
 
     // Mono sample at its own rate; converted to the stream's rate here.
     void loadSample(const float* data, size_t numFrames, int sampleRate);
+    // Stereo sample (two channels of the same length), e.g. the stem mix with its pans.
+    void loadSampleStereo(const float* left, const float* right, size_t numFrames, int sampleRate);
     void playSample() { player_.play(); }
     void stopSample() { player_.stop(); }
     bool isSamplePlaying() const { return player_.isPlaying(); }
@@ -41,6 +43,10 @@ public:
             pads_[pad].setGain(1.0f);
             pads_[pad].play();
         }
+    }
+
+    void setPadPan(int pad, float pan) {
+        if (pad >= 0 && pad < kPadCount) pads_[pad].setPan(pan);
     }
 
     void setMetronome(bool on, float bpm) { metro_.set(on, bpm); }
@@ -66,6 +72,7 @@ private:
     StepSequencer seq_;
     // Original sample, kept so it can be converted again if the stream's rate changes.
     std::vector<float> sourceSample_;
+    std::vector<float> sourceRight_;   // empty for a mono sample
     int sourceRate_ = 0;
     std::array<SamplePlayer, kPadCount> pads_;
     std::array<std::vector<float>, kPadCount> padSources_;

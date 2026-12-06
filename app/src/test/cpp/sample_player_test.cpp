@@ -150,6 +150,31 @@ static void testLoop() {
     std::printf("loop repeats between the locators, stops when looping is turned off\n");
 }
 
+static void testPanAndStereo() {
+    SamplePlayer p;
+    p.setSample(std::vector<float>(10, 1.0f));
+    p.play();
+    std::vector<float> out(20, 0.0f);
+    p.render(out.data(), 10, 2);
+    assert(out[0] == 1.0f && out[1] == 1.0f);   // centred: both sides full
+    p.setPan(-0.5f);
+    p.play();
+    std::fill(out.begin(), out.end(), 0.0f);
+    p.render(out.data(), 10, 2);
+    assert(out[0] == 1.0f && std::fabs(out[1] - 0.5f) < 1e-6f);   // half left: right turned down
+    SamplePlayer s;
+    s.setSample(std::vector<float>(10, 0.25f), std::vector<float>(10, -0.75f));
+    s.play();
+    std::fill(out.begin(), out.end(), 0.0f);
+    s.render(out.data(), 10, 2);
+    assert(out[0] == 0.25f && out[1] == -0.75f);   // stereo keeps its sides
+    std::vector<float> mono(10, 0.0f);
+    s.play();
+    s.render(mono.data(), 10, 1);
+    assert(std::fabs(mono[0] + 0.25f) < 1e-6f);    // on a mono output both sides are averaged
+    std::printf("pan turns the far side down; stereo samples keep left and right\n");
+}
+
 int main() {
     testResampler();
     testPlayer();
@@ -157,5 +182,6 @@ int main() {
     testCue();
     std::puts("Resampler and SamplePlayer tests passed");
     testLoop();
+    testPanAndStereo();
     return 0;
 }
