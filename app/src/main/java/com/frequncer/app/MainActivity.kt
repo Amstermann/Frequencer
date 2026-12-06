@@ -51,6 +51,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import android.os.Build
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -145,6 +146,9 @@ class MainActivity : ComponentActivity() {
     // Bottom bar: sound playing, metronome; the side rail hides with a swipe left.
     private var samplePlaying by mutableStateOf(false)
     private var metronomeOn by mutableStateOf(false)
+    // Keep playing when the app is in the background or the screen is off (saved).
+    private var backgroundPlay by mutableStateOf(false)
+    private var inBackground = false
     private var railShown by mutableStateOf(true)
     // Stem mixer channels (one per stem, without the full mix) and the job making the mix.
     private var mixChannels by mutableStateOf<List<MixChannel>>(emptyList())
@@ -238,6 +242,7 @@ class MainActivity : ComponentActivity() {
         CrashReport.install(this)
         crashReport = runCatching { CrashReport.takeLastReport(this) }.getOrNull()
         themePrefs = ThemePrefs(this)
+        backgroundPlay = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("backgroundPlay", false)
         schemeIndex = themePrefs.scheme
         darkMode = themePrefs.dark
         setContent {
@@ -261,7 +266,40 @@ class MainActivity : ComponentActivity() {
         NativeAudio.setToneOn(toneOn)
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (inBackground) {
+            inBackground = false
+            PlaybackService.stop(this)
+        }
+    }
+
+    override fun onDestroy() {
+        // The app was closed: stop playing in the background too.
+        if (isFinishing && inBackground) {
+            inBackground = false
+            PlaybackService.stop(this)
+            drumMachine.stop()
+            NativeAudio.stop()
+        }
+        super.onDestroy()
+    }
+
+    // Still visible here, so the foreground service may start.
+    override fun onPause() {
+        super.onPause()
+        if (backgroundPlay && (drumMachine.playing || samplePlaying || metronomeOn)) {
+            inBackground = true
+            PlaybackService.start(this)
+        }
+    }
+
     override fun onStop() {
+        // Playing on in the background: leave the engine and what is playing alone.
+        if (inBackground) {
+            super.onStop()
+            return
+        }
         if (recording) finishRecording()
         metronomeOn = false
         samplePlaying = false
@@ -1097,7 +1135,18 @@ class MainActivity : ComponentActivity() {
                             Text(status, style = MaterialTheme.typography.bodySmall)
                         }
                         when (page) {
-                            Page.HOME -> HomePage(homeBeats, drumMachine) { status = it }
+                            Page.HOME -> {
+                                HomePage(homeBeats, drumMachine) { status = it }
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Keep playing in the background and with the screen off", modifier = Modifier.weight(1f))
+                                    Switch(checked = backgroundPlay, onCheckedChange = { on ->
+                                        backgroundPlay = on
+                                        getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("backgroundPlay", on).apply()
+                                        // The "playing" notification needs this on Android 13 and later.
+                                        if (on && Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 7)
+                                    })
+                                }
+                            }
                             Page.FX -> FxPage(fxState, sound != null, fxBusy, { applyFx(it) }) { bakeFx() }
                             Page.SOUNDS -> {
                                 MySoundsScreen(library, drumMachine, onOpen = { f ->

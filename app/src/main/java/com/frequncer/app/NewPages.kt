@@ -280,8 +280,10 @@ fun HomePage(home: HomeBeats, dm: DrumMachine, onStatus: (String) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
         Dial("Energy", home.energy, { home.energy = it }, "${(home.energy * 100).roundToInt()}%", size = 80)
         Dial("Hits", home.hits, { home.hits = it }, when {
-            home.hits < .45f -> "Emptier ${((.5f - home.hits) * 200).roundToInt()}%"
-            home.hits > .55f -> "Fuller ${((home.hits - .5f) * 200).roundToInt()}%"
+            home.hits < .05f -> "Basic"
+            home.hits > .95f -> "Busy"
+            home.hits < .45f -> "Simpler ${((.5f - home.hits) * 200).roundToInt()}%"
+            home.hits > .55f -> "Busier ${((home.hits - .5f) * 200).roundToInt()}%"
             else -> "As the mood"
         }, size = 80)
         Dial("Tempo", home.tempo, { home.tempo = it }, "${home.bpm} BPM", size = 80)

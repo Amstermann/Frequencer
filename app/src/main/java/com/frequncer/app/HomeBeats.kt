@@ -59,7 +59,7 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
     var kitLocked by mutableStateOf(false)
     var grooveLocked by mutableStateOf(false)
     var fxLocked by mutableStateOf(false)
-    /** Hits knob: 0.5 = the mood as it is, lower = emptier, higher = more hits and drums. */
+    /** Hits knob: 0 = a basic pattern, 0.5 = the mood as it is, 1 = busy (see [HitsLayer]). */
     var hits by mutableFloatStateOf(.5f)
     var made by mutableStateOf(false)
         private set
@@ -112,8 +112,8 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
         if (grooves[groove] == "Half-time") {
             steps.getValue(DrumType.SNARE).apply { clear(); add(8) }
         }
-        density(steps, r)
-        val masks = DrumType.entries.map { t -> steps.getValue(t).fold(0) { acc, s -> acc or (1 shl s) } }
+        val shaped = HitsLayer.apply(steps, hits, r)
+        val masks = DrumType.entries.map { t -> shaped.getValue(t).fold(0) { acc, s -> acc or (1 shl s) } }
 
         // Kit: my sounds when asked and there are some, else drum sounds made here.
         val sounds = DrumType.entries.map { t ->
@@ -153,35 +153,6 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
         madeEnergy = energy
         madeHits = hits
         return "${m.name} at $bpm BPM: ${kits[kit]} kit, ${grooves[groove]}, ${fxs[fx]}"
-    }
-
-    /**
-     * The Hits knob on the pattern: to the right more kicks, ghost snares, hats, and toms,
-     * percussion and a crash brought in; to the left hits taken out until little is left.
-     */
-    private fun density(steps: Map<DrumType, MutableSet<Int>>, r: Random) {
-        val bias = hits - .5f   // > 0 more, < 0 fewer
-        val kick = steps.getValue(DrumType.KICK)
-        val snare = steps.getValue(DrumType.SNARE)
-        val hats = steps.getValue(DrumType.HIHAT)
-        if (bias > .05f) {
-            val b = bias * 2f   // 0..1
-            for (st in 0 until 16) {
-                if (st % 2 == 0 && r.nextFloat() < b * .35f) kick += st
-                if (st % 2 == 1 && r.nextFloat() < b * .3f) snare += st
-                if (r.nextFloat() < b * .9f) hats += st
-            }
-            if (b > .3f) repeat(1 + (b * 3).toInt()) { steps.getValue(DrumType.OTHER) += r.nextInt(16) }
-            if (b > .5f) steps.getValue(DrumType.TOM).addAll(listOf(12 + r.nextInt(4), 8 + r.nextInt(4)))
-            if (b > .7f) steps.getValue(DrumType.CRASH) += 0
-        } else if (bias < -.05f) {
-            val b = -bias * 2f  // 0..1
-            hats.removeAll { it % 4 != 0 && r.nextFloat() < b * 1.2f }
-            if (b > .5f) hats.removeAll { it % 8 != 0 }
-            kick.removeAll { it != 0 && r.nextFloat() < b }
-            snare.removeAll { r.nextFloat() < b * .7f && snare.size > 1 }
-            if (b > .25f) listOf(DrumType.OTHER, DrumType.TOM, DrumType.CRASH).forEach { steps.getValue(it).clear() }
-        }
     }
 
     /** The kit reel's flavour and the FX reel on one drum sound. */
