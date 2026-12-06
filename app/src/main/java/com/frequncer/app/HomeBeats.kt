@@ -53,7 +53,7 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
     var kitLocked by mutableStateOf(false)
     var grooveLocked by mutableStateOf(false)
     var fxLocked by mutableStateOf(false)
-    /** Hits knob: 0.5 = the mood as it is, lower = more hits and drums, higher = emptier. */
+    /** Hits knob: 0.5 = the mood as it is, lower = emptier, higher = more hits and drums. */
     var hits by mutableFloatStateOf(.5f)
     var made by mutableStateOf(false)
         private set
@@ -150,11 +150,11 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
     }
 
     /**
-     * The Hits knob on the pattern: to the left more kicks, ghost snares, hats, and toms,
-     * percussion and a crash brought in; to the right hits taken out until little is left.
+     * The Hits knob on the pattern: to the right more kicks, ghost snares, hats, and toms,
+     * percussion and a crash brought in; to the left hits taken out until little is left.
      */
     private fun density(steps: Map<DrumType, MutableSet<Int>>, r: Random) {
-        val bias = .5f - hits   // > 0 more, < 0 fewer
+        val bias = hits - .5f   // > 0 more, < 0 fewer
         val kick = steps.getValue(DrumType.KICK)
         val snare = steps.getValue(DrumType.SNARE)
         val hats = steps.getValue(DrumType.HIHAT)
