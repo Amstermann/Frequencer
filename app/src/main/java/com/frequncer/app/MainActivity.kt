@@ -18,6 +18,9 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.background
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.border
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -821,7 +824,7 @@ class MainActivity : ComponentActivity() {
                 if (recording || countLeft > 0) RecordingWave(recorder, countLeft)
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (page) {
-                    Page.SOUND, Page.CHOP, Page.STEMS, Page.KIT, Page.EXPORT, Page.EDIT -> Screen(page)
+                    Page.SOUND, Page.CHOP, Page.STEMS, Page.KIT, Page.EXPORT, Page.EDIT, Page.PARTS -> Screen(page)
                     else -> Column(
                         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -848,22 +851,7 @@ class MainActivity : ComponentActivity() {
                                 DrumMachineScreen(drumMachine) { status = it }
                                 sound?.let { s -> MusicSection(s, Page.DRUMS) {} }
                             }
-                            else -> {
-                                Text("Parts", style = MaterialTheme.typography.headlineSmall)
-                                sound?.let { s ->
-                                    MusicSection(s, Page.PARTS) {
-                                        moveCue(-1f)
-                                        NativeAudio.playSample()
-                                        samplePlaying = true
-                                    }
-                                }
-                                PartsScreen(partsLibrary, onOpen = { p ->
-                                    runCatching { AudioDecoder.decodeFile(p.file) }.onSuccess {
-                                        useSound(Sound("${p.song} - ${p.label.label}", it.samples, it.sampleRate))
-                                        page = Page.SOUND
-                                    }.onFailure { status = "Could not open the part: ${it.message}" }
-                                }) { status = it }
-                            }
+                            else -> {}  // the other pages use Screen
                         }
                     }
                 }
@@ -923,6 +911,50 @@ class MainActivity : ComponentActivity() {
                 },
                 onClose = { pickingScheme = false },
             )
+        }
+    }
+
+    /**
+     * F7 / P2: the song's parts as coloured blocks, in rows, each as wide as it is long.
+     * Tap one to put the flags round it and hear it.
+     */
+    @Composable
+    private fun PartBlocks(s: Sound) {
+        if (partsSound !== s || foundParts.isEmpty()) return
+        val rowLength = s.seconds / 3f
+        val rows = mutableListOf(mutableListOf<FoundPart>())
+        var filled = 0f
+        for (p in foundParts) {
+            val len = p.end - p.start
+            if (filled > 0f && filled + len > rowLength * 1.15f) {
+                rows += mutableListOf<FoundPart>()
+                filled = 0f
+            }
+            rows.last() += p
+            filled += len
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            rows.forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    row.forEach { p ->
+                        val on = kotlin.math.abs(startLoc * s.seconds - p.start) < 0.05f && kotlin.math.abs(endLoc * s.seconds - p.end) < 0.05f
+                        Box(
+                            Modifier.weight((p.end - p.start).coerceAtLeast(0.5f)).height(42.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(p.label.color))
+                                .then(if (on) Modifier.border(3.dp, Color.White, RoundedCornerShape(8.dp)) else Modifier)
+                                .clickable {
+                                    setLocators("Select ${p.label.label}", p.start / s.seconds, (p.end / s.seconds).coerceAtMost(1f))
+                                    moveCue(-1f)
+                                    NativeAudio.playSample()
+                                    samplePlaying = true
+                                }
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) { Text(p.label.label, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 12.sp, maxLines = 1) }
+                    }
+                }
+            }
         }
     }
 
@@ -994,10 +1026,11 @@ class MainActivity : ComponentActivity() {
             }
 
             sound?.let { s ->
-                if (page == Page.SOUND || page == Page.CHOP || page == Page.STEMS || page == Page.EXPORT || page == Page.EDIT) {
+                if (page == Page.PARTS) PartBlocks(s)
+                if (page == Page.SOUND || page == Page.CHOP || page == Page.STEMS || page == Page.EXPORT || page == Page.EDIT || page == Page.PARTS) {
                 // F1: on the Sound page the wave runs top to bottom; a strip on the right is free
                 // for scrolling the page and shows the flag times.
-                val vertical = page == Page.SOUND
+                val vertical = page == Page.SOUND || page == Page.PARTS
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 BoxWithConstraints(if (vertical) Modifier.weight(1f) else Modifier.fillMaxWidth()) {
                 val across = maxWidth
@@ -1346,6 +1379,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            if (page == Page.PARTS) {
+                Text("Saved parts", style = MaterialTheme.typography.titleSmall)
+                PartsScreen(partsLibrary, onOpen = { p ->
+                    runCatching { AudioDecoder.decodeFile(p.file) }.onSuccess {
+                        samplePlaying = false
+                        useSound(Sound("${p.song} - ${p.label.label}", it.samples, it.sampleRate))
+                        this@MainActivity.page = Page.SOUND
+                    }.onFailure { status = "Could not open the part: ${it.message}" }
+                }) { status = it }
+            }
             if (page == Page.KIT) {
                 // F5: the drum machine's kit as pads, with its mixer.
                 Text("Pads", style = MaterialTheme.typography.titleSmall)
@@ -1542,21 +1585,6 @@ class MainActivity : ComponentActivity() {
             },
             enabled = !findingParts && !recording,
         ) { Text(if (findingParts) "Finding song parts..." else "Find song parts") }
-        if (partsSound === s && foundParts.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                foundParts.forEach { p ->
-                    FilterChip(
-                        selected = kotlin.math.abs(startLoc * s.seconds - p.start) < 0.05f &&
-                            kotlin.math.abs(endLoc * s.seconds - p.end) < 0.05f,
-                        onClick = {
-                            setLocators("Select ${p.label.label}", p.start / s.seconds, (p.end / s.seconds).coerceAtMost(1f))
-                            play()
-                        },
-                        label = { Text("${p.label.label} %d:%02d".format(p.start.toInt() / 60, p.start.toInt() % 60), color = Color(p.label.color)) },
-                    )
-                }
-            }
-        }
 
         }
 
