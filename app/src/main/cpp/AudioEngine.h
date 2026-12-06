@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <vector>
@@ -41,6 +42,7 @@ public:
     void loadPad(int pad, const float* data, size_t numFrames, int sampleRate);
     void triggerPad(int pad) {
         if (pad >= 0 && pad < kPadCount) {
+            padFromSeq_[pad].store(false);
             pads_[pad].setGain(1.0f);
             pads_[pad].play();
         }
@@ -55,8 +57,12 @@ public:
     // Drum machine: plays the kit pads from a 16-step pattern.
     StepSequencer& sequencer() { return seq_; }
 
-    // Live effects on everything played (not the metronome).
+    // Live effects on the sources switched on (never the metronome).
     fx::MasterFx& effects() { return fx_; }
+    static constexpr int kSendDrums = 0, kSendPads = 1, kSendSound = 2, kSendPreview = 3, kSendCount = 4;
+    void setFxSend(int source, bool on) {
+        if (source >= 0 && source < kSendCount) fxSends_[source].store(on);
+    }
 
     oboe::DataCallbackResult onAudioReady(oboe::AudioStream* stream,
                                           void* audioData,
@@ -73,6 +79,9 @@ private:
     SineOscillator osc_;
     Metronome metro_;
     fx::MasterFx fx_;
+    std::vector<float> fxBus_;
+    std::array<std::atomic<bool>, kSendCount> fxSends_{true, true, true, true};
+    std::array<std::atomic<bool>, kPadCount> padFromSeq_{};
     SamplePlayer player_;
     StepSequencer seq_;
     // Original sample, kept so it can be converted again if the stream's rate changes.

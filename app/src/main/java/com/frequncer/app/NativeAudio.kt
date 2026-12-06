@@ -40,6 +40,8 @@ object NativeAudio {
     external fun fxSetAmount(slot: Int, amount: Float)
     external fun fxSetBpm(bpm: Float)
     external fun fxSetOn(on: Boolean)
+    /** Whether a source (0 drums, 1 pads, 2 sound, 3 previews) plays through the effects. */
+    external fun fxSetSend(source: Int, on: Boolean)
     /** The same effects on a whole sound; [loop] wraps the tails round to the start. */
     external fun fxRender(samples: FloatArray, rate: Int, bpm: Float, types: IntArray, amounts: FloatArray, loop: Boolean): FloatArray
 

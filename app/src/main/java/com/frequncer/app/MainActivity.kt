@@ -122,7 +122,7 @@ class MainActivity : ComponentActivity() {
     private val library by lazy { SoundLibrary(this) }
     // Undo / redo, 15 steps back: categories, locators, analyse results, drum machine edits.
     private val undo = UndoStack(15)
-    private val drumMachine by lazy { DrumMachine(library, undo).also { it.outputFx = { x, rate -> withFx(x, rate, loop = true) } } }
+    private val drumMachine by lazy { DrumMachine(library, undo).also { it.outputFx = { x, rate -> withFx(x, rate, loop = true, source = FX_DRUMS) } } }
     private val homeBeats by lazy { HomeBeats(drumMachine, library) }
     // Why the app stopped last time (crash or killed), shown once so it can be reported.
     private var crashReport by mutableStateOf<String?>(null)
@@ -732,12 +732,13 @@ class MainActivity : ComponentActivity() {
             liveTypes = types
         }
         slots.forEachIndexed { i, slot -> NativeAudio.fxSetAmount(i, slot.amount) }
-        NativeAudio.fxSetOn(st.on)
+        st.sends.forEachIndexed { i, on -> NativeAudio.fxSetSend(i, on) }
+        NativeAudio.fxSetOn(st.sends.any { it })
     }
 
     /** [x] through the live effects, for exports and saves (what you hear is what you get). */
-    private fun withFx(x: FloatArray, rate: Int, loop: Boolean): FloatArray {
-        val live = fxState.live
+    private fun withFx(x: FloatArray, rate: Int, loop: Boolean, source: Int = FX_SOUND): FloatArray {
+        val live = fxState.liveFor(source)
         return if (live.isEmpty() || x.isEmpty()) x else Fx.chain(x, rate, metronomeBpm(), 0f, live, loop)
     }
 
@@ -781,7 +782,7 @@ class MainActivity : ComponentActivity() {
     /** Apply to sound: writes the live effects into the loaded sound (undoable), then switches them off. */
     private fun bakeFx() {
         val s = sound ?: return
-        val live = fxState.live
+        val live = fxState.liveFor(FX_SOUND)
         if (live.isEmpty()) return
         val data = Fx.chain(s.samples, s.sampleRate, metronomeBpm(), 0f, live)
         val baked = Sound("${s.name} (fx)", data, s.sampleRate)
@@ -791,8 +792,8 @@ class MainActivity : ComponentActivity() {
         useSound(baked)
         applyLocators(flags.first, flags.second)
         cleanedSound = baked  // already cleaned, if noise reduction is on
-        applyFx(fxState.copy(on = false))
-        status = "Effects written into the sound and switched off (switch them on again for more)"
+        applyFx(fxState.soundOff())
+        status = "Effects written into the sound; Sound is switched off on the FX page so they are not heard twice"
         undo.add("Apply effects", SOUND_SCOPE, {
             samplePlaying = false
             useSound(s)
@@ -804,7 +805,7 @@ class MainActivity : ComponentActivity() {
             useSound(baked)
             applyLocators(flags.first, flags.second)
             cleanedSound = baked
-            applyFx(before.copy(on = false))
+            applyFx(before.soundOff())
         })
     }
 

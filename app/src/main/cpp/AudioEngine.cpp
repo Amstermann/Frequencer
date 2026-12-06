@@ -26,6 +26,9 @@ bool AudioEngine::openStream() {
     }
     osc_.setSampleRate(stream_->getSampleRate());
     fx_.setRate(stream_->getSampleRate());
+    // The effects bus, made here (the stream is not running yet), never on the audio thread.
+    fxBus_.assign(static_cast<size_t>(std::max(stream_->getBufferCapacityInFrames(), 8192)) *
+                      static_cast<size_t>(stream_->getChannelCount()), 0.0f);
     if (stream_->getSampleRate() != streamRate_) {
         streamRate_ = stream_->getSampleRate();
         reloadSampleForStream();
@@ -100,14 +103,25 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream,
                                                    int32_t numFrames) {
     auto* out = static_cast<float*>(audioData);
     const int channels = stream->getChannelCount();
-    osc_.render(out, numFrames, channels);  // writes the buffer
-    player_.render(out, numFrames, channels);  // adds to it
+    const size_t total = static_cast<size_t>(numFrames) * static_cast<size_t>(channels);
+    // Each source goes to the effects bus or straight out, as its FX switch says.
+    float* bus = total <= fxBus_.size() ? fxBus_.data() : nullptr;
+    std::fill(out, out + total, 0.0f);
+    if (bus) std::fill(bus, bus + total, 0.0f);
+    auto to = [&](int source) { return bus && fxSends_[source].load() ? bus : out; };
+    float* soundOut = to(kSendSound);
+    osc_.render(soundOut, numFrames, channels);  // writes (the buffer is silent before it)
+    player_.render(soundOut, numFrames, channels);  // adds
     // Pads, split at every step the sequencer starts in this buffer so each hit is
-    // sample-accurate: render up to the step, trigger its pads, carry on.
+    // sample-accurate: render up to the step, trigger its pads, carry on. A kit pad played by
+    // the drum machine counts as Drums, tapped as Pads; the preview pad as Previews.
     int done = 0;
     auto renderPads = [&](int upTo) {
         if (upTo <= done) return;
-        for (auto& pad : pads_) pad.render(out + done * channels, upTo - done, channels);
+        for (int i = 0; i < kPadCount; ++i) {
+            const int source = i == kPreviewPad ? kSendPreview : (padFromSeq_[i].load() ? kSendDrums : kSendPads);
+            pads_[i].render(to(source) + done * channels, upTo - done, channels);
+        }
         done = upTo;
     };
     seq_.process(numFrames, stream->getSampleRate(), [&](int at, int step) {
@@ -115,11 +129,15 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream,
         for (int row = 0; row < StepSequencer::kRows; ++row)
             if (seq_.step(row, step)) {
                 pads_[row].setGain(seq_.velocity(row, step));
+                padFromSeq_[row].store(true);
                 pads_[row].play();
             }
     });
     renderPads(numFrames);
-    fx_.process(out, numFrames, channels);  // effects on everything above
+    if (bus) {
+        fx_.process(bus, numFrames, channels);  // effects on the sources sent to them
+        for (size_t i = 0; i < total; ++i) out[i] += bus[i];
+    }
     metro_.render(out, numFrames, channels, stream->getSampleRate());  // the click stays dry
     for (int i = 0; i < numFrames * channels; ++i) out[i] = std::clamp(out[i], -1.0f, 1.0f);
     return oboe::DataCallbackResult::Continue;

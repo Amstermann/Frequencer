@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -285,9 +286,40 @@ private fun EnvelopeCurve(p: EditParams) {
     }
 }
 
+/** The sources with their own FX switch; same order as the audio engine's sends. */
+val FX_SOURCES = listOf("Drums", "Pads", "Sound", "Previews")
+const val FX_DRUMS = 0
+const val FX_SOUND = 2
+
+/** The 18 effects as a grid of squares, 3 rows of 6. */
+@Composable
+private fun EffectGrid(isOn: (String) -> Boolean, onTap: (String) -> Unit) {
+    val accent = MaterialTheme.colorScheme.primary
+    val surface = MaterialTheme.colorScheme.surfaceVariant
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        EFFECTS.chunked(6).forEach { row ->
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                row.forEach { fx ->
+                    val on = isOn(fx)
+                    Box(
+                        Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(8.dp))
+                            .background(if (on) accent else surface)
+                            .clickable { onTap(fx) }.padding(2.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(fx, fontSize = 10.sp, lineHeight = 11.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
+                            color = if (on) Color(0xFF16181C) else MaterialTheme.colorScheme.onSurface, maxLines = 2)
+                    }
+                }
+            }
+        }
+    }
+}
+
 val EFFECTS = listOf(
     "Delay", "Tempo delay", "Reverb", "Timbre", "Crush", "Pitch", "Comb filter", "Ring mod", "Stutter",
-    "Gate", "Filter", "Cutter", "Reverse", "Doubler", "Talkbox", "Vibroflanger", "Compressor", "Distortion",
+    "Gate", "Filter", "Cutter", "Reverse", "Doubler", "Talkbox", "Flanger", "Compressor", "Distortion",
 )
 
 /** One XY pad: the effect on each axis and where the dot is (0..1; y grows downwards). */
@@ -310,8 +342,8 @@ class EditStash(val sound: Sound?, val start: Float, val end: Float, val chops: 
 
 /** Everything on the FX page. */
 data class FxState(
-    /** The live effects are heard (on everything played, not the metronome). */
-    val on: Boolean = true,
+    /** Which sources play through the effects, in [FX_SOURCES] order (never the metronome). */
+    val sends: List<Boolean> = List(FX_SOURCES.size) { true },
     val noiseOn: Boolean = false,
     val noise: Float = .45f,
     val xyMode: Boolean = false,
@@ -323,8 +355,9 @@ data class FxState(
         get() = if (xyMode) pads.flatMap { listOf(FxSlot(it.xFx, it.x), FxSlot(it.yFx, 1f - it.y)) } else chain
     val noiseAmount: Float get() = if (noiseOn) noise else 0f
     val isEmpty: Boolean get() = noiseAmount == 0f && slots.all { it.amount == 0f }
-    /** The effects that are heard now (none when switched off). */
-    val live: List<FxSlot> get() = if (on) slots.filter { it.amount > 0f } else emptyList()
+    /** The effects heard on [source] (an index of [FX_SOURCES]); none when its switch is off. */
+    fun soundOff(): FxState = copy(sends = sends.toMutableList().also { it[FX_SOUND] = false })
+    fun liveFor(source: Int): List<FxSlot> = if (sends.getOrElse(source) { false }) slots.filter { it.amount > 0f } else emptyList()
 }
 
 @Composable
@@ -367,10 +400,19 @@ private fun XYPad(label: String, pad: PadState, color: Color, onMove: (Float, Fl
 fun FxPage(state: FxState, hasSound: Boolean, busy: Boolean, onState: (FxState) -> Unit, onApply: () -> Unit) {
     var picked by remember { mutableStateOf<String?>(null) }
     PageTitle("Effects")
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Switch(checked = state.on, onCheckedChange = { onState(state.copy(on = it)) })
-        Text(if (state.on) "Effects on: drums, sound, pads and stems all play through them" else "Effects off",
-            fontSize = 12.sp, modifier = Modifier.weight(1f))
+    Text("Plays through the effects:", fontSize = 12.sp, color = LocalAppColors.current.muted)
+    FX_SOURCES.chunked(2).forEachIndexed { r, pair ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            pair.forEachIndexed { c, name ->
+                val k = r * 2 + c
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Switch(checked = state.sends[k], onCheckedChange = { on ->
+                        onState(state.copy(sends = state.sends.toMutableList().also { it[k] = on }))
+                    })
+                    Text(name, fontSize = 13.sp)
+                }
+            }
+        }
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(selected = state.noiseOn, onClick = { onState(state.copy(noiseOn = !state.noiseOn)) }, label = { Text("Noise reduction", fontSize = 12.sp) })
@@ -400,11 +442,9 @@ fun FxPage(state: FxState, hasSound: Boolean, busy: Boolean, onState: (FxState) 
                 })
             }
         }
-        Text("Add an effect", fontSize = 12.sp, color = LocalAppColors.current.muted)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            EFFECTS.filter { fx -> state.chain.none { it.name == fx } }.forEach { fx ->
-                FilterChip(selected = false, onClick = { onState(state.copy(chain = state.chain + FxSlot(fx))) }, label = { Text("+ $fx", fontSize = 11.sp) })
-            }
+        Text("Tap a square to add it to the chain, tap again to take it out.", fontSize = 12.sp, color = LocalAppColors.current.muted)
+        EffectGrid({ fx -> state.chain.any { it.name == fx } }) { fx ->
+            onState(state.copy(chain = if (state.chain.any { it.name == fx }) state.chain.filter { it.name != fx } else state.chain + FxSlot(fx)))
         }
     } else {
         val colours = listOf(MaterialTheme.colorScheme.primary, Color(0xFF56C2D6))
@@ -419,20 +459,16 @@ fun FxPage(state: FxState, hasSound: Boolean, busy: Boolean, onState: (FxState) 
         }
         Text(if (picked == null) "Tap a square, then tap X or Y on a pad to put it there." else "Now tap X or Y on a pad for $picked.",
             fontSize = 11.sp, color = LocalAppColors.current.muted)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            val used = state.pads.flatMap { listOf(it.xFx, it.yFx) }
-            EFFECTS.forEach { fx ->
-                FilterChip(selected = fx == picked || (picked == null && fx in used), onClick = { picked = if (picked == fx) null else fx }, label = { Text(fx, fontSize = 11.sp) })
-            }
-        }
+        val used = state.pads.flatMap { listOf(it.xFx, it.yFx) }
+        EffectGrid({ fx -> fx == picked || (picked == null && fx in used) }) { fx -> picked = if (picked == fx) null else fx }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!state.isEmpty) {
-            OutlinedButton(onClick = { onState(FxState(pads = state.pads, xyMode = state.xyMode)) }) { Text("Clear effects") }
+            OutlinedButton(onClick = { onState(FxState(pads = state.pads, xyMode = state.xyMode, sends = state.sends)) }) { Text("Clear effects") }
         }
-        Button(onClick = onApply, enabled = hasSound && state.live.isNotEmpty()) { Text("Apply to sound") }
+        Button(onClick = onApply, enabled = hasSound && state.liveFor(FX_SOUND).isNotEmpty()) { Text("Apply to sound") }
     }
     Text("Effects play live as you move them. Exports, Save loop and the drum WAV loop include them. " +
-        "Apply to sound writes them into the loaded sound and switches them off, so they are not heard twice. " +
+        "Apply to sound writes them into the loaded sound and switches Sound off, so they are not heard twice. " +
         "Noise reduction cleans the loaded sound.", fontSize = 11.sp, color = LocalAppColors.current.muted)
 }

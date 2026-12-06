@@ -553,6 +553,12 @@ Java_com_frequncer_app_NativeAudio_fxSetOn(JNIEnv*, jobject, jboolean on) {
     engine->effects().setOn(on == JNI_TRUE);
 }
 
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_fxSetSend(JNIEnv*, jobject, jint source, jboolean on) {
+    if (!engine) engine = std::make_unique<AudioEngine>();
+    engine->setFxSend(source, on == JNI_TRUE);
+}
+
 JNIEXPORT jfloatArray JNICALL
 Java_com_frequncer_app_NativeAudio_fxRender(JNIEnv* env, jobject, jfloatArray samples, jint rate, jfloat bpm,
                                             jintArray types, jfloatArray amounts, jboolean loop) {
