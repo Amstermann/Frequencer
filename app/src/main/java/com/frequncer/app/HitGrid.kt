@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -226,23 +230,29 @@ fun MySoundsScreen(library: SoundLibrary, dm: DrumMachine, onOpen: (File) -> Uni
                 packing = false
             }
         }, enabled = !packing) { Text(if (packing) "Packing..." else "Export sample pack (zip)") }
-        DrumType.SHOWN.forEach { t ->
-            val i = t.ordinal
-            val files = remember(version) { library.sounds(t) }
-            Text("${t.label} (${files.size})", color = Color(t.color), style = MaterialTheme.typography.titleSmall)
-            if (files.isEmpty()) {
-                Text("No sounds yet", style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-            } else {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // F4 / M6: six columns, one per drum. Tap a sound to hear it, double-tap to edit it.
+        Text("Tap to hear. Double-tap to edit.", style = MaterialTheme.typography.bodySmall)
+        val folders = remember(version) { DrumType.SHOWN.associateWith { library.sounds(it) } }
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            DrumType.SHOWN.forEach { t ->
+                val files = folders[t].orEmpty()
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color(t.color)))
+                    Text(t.label, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
                     files.forEach { f ->
                         val isSel = f == selected
+                        val stars = remember(version, f) { library.stars(f) }
                         Box(
                             Modifier
-                                .size(40.dp)
+                                .fillMaxWidth()
+                                .height(30.dp)
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(Color(t.color).copy(alpha = if (isSel) 1f else 0.55f))
+                                .background(Color(t.color).copy(alpha = if (isSel) 1f else 0.5f))
                                 .then(if (isSel) Modifier.border(2.dp, Color.White, RoundedCornerShape(6.dp)) else Modifier)
-                                // Tap: hear it. Double-tap: open it in Edit.
                                 .combinedClickable(
                                     onClick = {
                                         selected = f
@@ -253,19 +263,56 @@ fun MySoundsScreen(library: SoundLibrary, dm: DrumMachine, onOpen: (File) -> Uni
                                     onDoubleClick = { onOpen(f) },
                                 ),
                             contentAlignment = Alignment.Center,
-                        ) { Text(f.nameWithoutExtension.substringAfterLast(' '), fontSize = 11.sp, color = Color.White) }
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(f.nameWithoutExtension.substringAfterLast(' '), fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                                if (stars > 0) Text("★".repeat(stars), fontSize = 6.sp, color = Color(0xFFFFC94A))
+                            }
+                        }
                     }
+                    Text("${files.size}", fontSize = 10.sp, color = LocalAppColors.current.muted)
                 }
             }
-            val sel = selected
-            if (sel != null && sel.parentFile == library.folder(t)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
+        }
+
+        // The selected sound: stars, play, edit, use in kit, move, delete.
+        val sel = selected
+        val selType = DrumType.SHOWN.firstOrNull { sel != null && sel.parentFile == library.folder(it) }
+        if (sel != null && selType != null && sel.exists()) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(sel.nameWithoutExtension, fontWeight = FontWeight.Bold)
+                    Text(selType.label, color = Color(selType.color), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                val stars = remember(version, sel) { library.stars(sel) }
+                Row {
+                    (1..5).forEach { n ->
+                        Text(
+                            if (n <= stars) "★" else "☆", fontSize = 26.sp,
+                            color = if (n <= stars) Color(0xFFFFC94A) else LocalAppColors.current.muted,
+                            modifier = Modifier.clickable {
+                                library.setStars(sel, if (n == stars) 0 else n)  // tap the same star again to clear
+                                version++
+                            }.padding(horizontal = 3.dp),
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = {
+                        runCatching { library.load(sel) }.onSuccess { preview(it.samples, it.sampleRate) }
+                    }, modifier = Modifier.weight(1f)) { Text("Play") }
+                    Button(onClick = { onOpen(sel) }, modifier = Modifier.weight(1f)) { Text("Edit") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = {
                         runCatching { library.load(sel) }.onSuccess {
-                            dm.edit("${t.label} sound") { dm.setSound(i, it) }
-                            onStatus("${sel.nameWithoutExtension} is the ${t.label} in the drum machine")
+                            dm.edit("${selType.label} sound") { dm.setSound(selType.ordinal, it) }
+                            onStatus("${sel.nameWithoutExtension} is the ${selType.label} in the drum machine")
                         }.onFailure { onStatus("Could not load ${sel.name}: ${it.message}") }
-                    }) { Text("Use in kit") }
+                    }, modifier = Modifier.weight(1f)) { Text("Use in kit") }
                     OutlinedButton(onClick = {
                         if (!confirmDelete) {
                             confirmDelete = true
@@ -276,7 +323,18 @@ fun MySoundsScreen(library: SoundLibrary, dm: DrumMachine, onOpen: (File) -> Uni
                             confirmDelete = false
                             version++
                         }
-                    }) { Text(if (confirmDelete) "Tap again to delete" else "Delete") }
+                    }, modifier = Modifier.weight(1f)) { Text(if (confirmDelete) "Tap again" else "Delete") }
+                }
+                Text("Move to:", style = MaterialTheme.typography.bodySmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    DrumType.SHOWN.filter { it != selType }.forEach { t ->
+                        FilterChip(selected = false, onClick = {
+                            val moved = library.move(sel, t)
+                            selected = moved
+                            version++
+                            onStatus("Moved to ${t.label} as ${moved.nameWithoutExtension}")
+                        }, label = { Text(t.label, color = Color(t.color)) })
+                    }
                 }
             }
         }

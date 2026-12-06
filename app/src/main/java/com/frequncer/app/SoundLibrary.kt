@@ -74,7 +74,17 @@ class SoundLibrary(private val context: Context) {
             file.copyTo(target)
             file.delete()
         }
+        setStars(target, stars(file))
+        setStars(file, 0)
         return target
+    }
+
+    // Stars (0..5) rate each sound; kept by its place in my sounds.
+    private val ratings = context.getSharedPreferences("stars", Context.MODE_PRIVATE)
+    private fun key(file: File) = "${file.parentFile?.name}/${file.name}"
+    fun stars(file: File): Int = ratings.getInt(key(file), 0)
+    fun setStars(file: File, n: Int) {
+        if (n <= 0) ratings.edit().remove(key(file)).apply() else ratings.edit().putInt(key(file), n.coerceAtMost(5)).apply()
     }
 
     fun load(file: File): KitSound {
@@ -82,7 +92,10 @@ class SoundLibrary(private val context: Context) {
         return KitSound(file.nameWithoutExtension, s.samples, s.sampleRate, file)
     }
 
-    fun delete(file: File) = file.delete()
+    fun delete(file: File): Boolean {
+        setStars(file, 0)
+        return file.delete()
+    }
 
     /**
      * All my sounds as one sample pack: a zip with a folder per category, saved to the
