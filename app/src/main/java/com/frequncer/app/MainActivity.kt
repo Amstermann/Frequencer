@@ -71,6 +71,7 @@ import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.MainScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.PaddingValues
 import kotlinx.coroutines.Job
@@ -141,6 +142,10 @@ class MainActivity : ComponentActivity() {
     private var samplePlaying by mutableStateOf(false)
     private var metronomeOn by mutableStateOf(false)
     private var railShown by mutableStateOf(true)
+    // Stem mixer channels (one per stem, without the full mix) and the job making the mix.
+    private var mixChannels by mutableStateOf<List<MixChannel>>(emptyList())
+    private var mixJob: Job? = null
+    private val uiScope = MainScope()
     // Count-in before recording (bars of 4 clicks, 0 = off), clicks left, and tap tempo.
     private var countInBars by mutableIntStateOf(0)
     private var countLeft by mutableIntStateOf(0)
@@ -616,6 +621,31 @@ class MainActivity : ComponentActivity() {
             samplePlaying = false
             useSound(trimmed)
         })
+    }
+
+    /**
+     * Plays the stems as the mixer sets them: makes the mix (a moment after the last fader
+     * move) and puts it on screen in place of the stem, keeping the flags.
+     */
+    private fun applyMix() {
+        val parts = stems.drop(1)
+        if (parts.isEmpty()) return
+        val channels = mixChannels
+        mixJob?.cancel()
+        mixJob = uiScope.launch {
+            delay(200)
+            val data = withContext(Dispatchers.Default) { mixStems(parts.map { it.second.samples }, channels) }
+            if (stems.drop(1) != parts) return@launch  // new stems meanwhile
+            val wasPlaying = samplePlaying
+            val mix = Sound("${parts[0].second.name.substringBeforeLast(" - ")} - Mix", data, parts[0].second.sampleRate)
+            NativeAudio.stopSample()
+            NativeAudio.loadSample(mix.samples, mix.sampleRate)
+            NativeAudio.setSampleRange(startLoc, endLoc)
+            NativeAudio.setSampleLoop(loopOn)
+            NativeAudio.setSampleCue(cue)
+            sound = mix
+            if (wasPlaying) NativeAudio.playSample()
+        }
     }
 
     /** Tap tempo: the average of the last taps (a pause over 2 s starts again). */
@@ -1096,7 +1126,30 @@ class MainActivity : ComponentActivity() {
                         delay(200)
                     }
                 }
-                if (stems.isNotEmpty() && (page == Page.STEMS || page == Page.CHOP)) {
+                if (stems.isNotEmpty() && page == Page.STEMS) {
+                    // F3: song and stems side by side, the mixer under them.
+                    fun pickStem(i: Int) {
+                        if (samplePlaying) {
+                            NativeAudio.stopSample()
+                            samplePlaying = false
+                        }
+                        useSound(stems[i].second, keepStems = true)
+                    }
+                    Text("Tap a column to hear and work on it.", style = MaterialTheme.typography.bodySmall)
+                    StemColumns(stems, sound, startLoc, endLoc) { pickStem(it) }
+                    val names = stems.drop(1).map { it.first }
+                    LaunchedEffect(stems) { mixChannels = List(names.size) { MixChannel() } }
+                    Text("Mixer: drag a fader, double-tap it for 100%. Play plays the mix.", style = MaterialTheme.typography.bodySmall)
+                    StemMixer(names, mixChannels) { i, ch ->
+                        mixChannels = mixChannels.toMutableList().also { list ->
+                            while (list.size < names.size) list.add(MixChannel())
+                            list[i] = ch
+                        }
+                        applyMix()
+                    }
+                    OutlinedButton(onClick = { this@MainActivity.page = Page.CHOP }) { Text("Chop this stem") }
+                }
+                if (stems.isNotEmpty() && page == Page.CHOP) {
                     Text("Stems", style = MaterialTheme.typography.titleSmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         stems.forEach { (label, stem) ->
@@ -1113,12 +1166,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
-                    if (page == Page.STEMS) {
-                        // Chop, then stems, then chop the stems: the chosen stem opens on Chop.
-                        OutlinedButton(onClick = { this@MainActivity.page = Page.CHOP }) { Text("Chop this stem") }
-                    } else {
-                        Text("Pick a stem above, then Analyse to chop it.", style = MaterialTheme.typography.bodySmall)
-                    }
+                    Text("Pick a stem above, then Analyse to chop it.", style = MaterialTheme.typography.bodySmall)
                 }
 
                 // Drum kit in 2 steps. 1: from the Drums stem (made first if needed: AI stems when
