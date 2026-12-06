@@ -1,5 +1,6 @@
 package com.frequncer.app
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -41,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -304,6 +306,54 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
     }
 }
 
+/**
+ * Knob left of the hat velocity lane: turning it up makes the hats' loudness more random
+ * (each turn starts from the lane as it was, with new random amounts); back to 0 = as drawn.
+ * Double-tap for a new random pattern at the same amount.
+ */
+@Composable
+private fun RandomKnob(dm: DrumMachine, colour: Color) {
+    var amount by remember { mutableFloatStateOf(0f) }
+    var base by remember { mutableStateOf(dm.hatVelocity) }
+    var rolls by remember { mutableStateOf(List(16) { kotlin.random.Random.nextFloat() }) }
+    fun applyAmount(a: Float) {
+        amount = a
+        for (st in 0 until 16) dm.setHatVelocity(st, base[st] * (1f - a * rolls[st]))
+    }
+    Column(Modifier.width(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Canvas(
+            Modifier.size(34.dp)
+                .pointerInput(Unit) {
+                    detectDragGestures(onDragStart = {
+                        // A new turn: start from the lane as it is now (or as drawn, if the knob was at 0).
+                        if (amount == 0f) base = dm.hatVelocity
+                        rolls = List(16) { kotlin.random.Random.nextFloat() }
+                    }) { change, drag ->
+                        change.consume()
+                        applyAmount((amount - drag.y / 120.dp.toPx()).coerceIn(0f, 1f))
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures(onDoubleTap = {
+                        rolls = List(16) { kotlin.random.Random.nextFloat() }
+                        applyAmount(amount)
+                    })
+                },
+        ) {
+            val r = size.minDimension / 2 - 3f
+            val c = Offset(size.width / 2, size.height / 2)
+            val box = androidx.compose.ui.geometry.Size(2 * r, 2 * r)
+            val tl = Offset(c.x - r, c.y - r)
+            drawCircle(Color(0xFF101216), r + 2f, c)
+            drawArc(Color(0x33FFFFFF), 135f, 270f, false, tl, box, style = androidx.compose.ui.graphics.drawscope.Stroke(4f))
+            drawArc(colour, 135f, (amount * 270f).coerceAtLeast(2f), false, tl, box, style = androidx.compose.ui.graphics.drawscope.Stroke(4f))
+            val a = Math.toRadians((135f + amount * 270f).toDouble())
+            drawLine(Color.White, c, Offset(c.x + (r - 3f) * Math.cos(a).toFloat(), c.y + (r - 3f) * Math.sin(a).toFloat()), 3f)
+        }
+        Text("Rand ${(amount * 100).toInt()}%", fontSize = 8.sp, maxLines = 1)
+    }
+}
+
 /** Timing (ms per step) and loudness (6 rows x 16 steps) of a groove found in [source]. */
 class GrooveFeel(val source: String, val offsetsMs: FloatArray, val velocities: FloatArray)
 
@@ -454,10 +504,13 @@ fun DrumMachineScreen(dm: DrumMachine, onPick: (Int) -> Unit = {}, onStatus: (St
             }
         }
         // D5: hi-hat velocity lane. Drag up and down across the bars to set each step's loudness.
-        Text("Hat velocity (drag the bars)", style = MaterialTheme.typography.bodySmall)
+        Text("Hat velocity (drag the bars; turn the knob for random loudness, little to a lot)", style = MaterialTheme.typography.bodySmall)
         val hatColour = Color(DrumType.HIHAT.color)
+        Row(verticalAlignment = Alignment.Bottom) {
+        RandomKnob(dm, hatColour)
+        Spacer(Modifier.width(4.dp))
         Row(
-            Modifier.padding(start = 44.dp).height(50.dp)
+            Modifier.height(50.dp)
                 .pointerInput(Unit) {
                     fun set(x: Float, y: Float) {
                         val step = (x / size.width * 16).toInt().coerceIn(0, 15)
@@ -480,6 +533,7 @@ fun DrumMachineScreen(dm: DrumMachine, onPick: (Int) -> Unit = {}, onStatus: (St
                         .background(if (on) hatColour else Color(0xFF2E333B)),
                 )
             }
+        }
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
