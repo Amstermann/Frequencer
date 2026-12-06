@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -295,15 +296,32 @@ const val FX_SOUND = 2
 @Composable
 private fun EffectGrid(isOn: (String) -> Boolean, onTap: (String) -> Unit) {
     val accent = MaterialTheme.colorScheme.primary
+    EffectGrid({ fx -> if (isOn(fx)) listOf(accent) else emptyList() }, { false }, onTap)
+}
+
+/**
+ * The grid with each square in the colours it is used in ([colours]; two = split in half,
+ * e.g. on both XY pads) and a white frame round the [marked] one.
+ */
+@Composable
+private fun EffectGrid(colours: (String) -> List<Color>, marked: (String) -> Boolean, onTap: (String) -> Unit) {
     val surface = MaterialTheme.colorScheme.surfaceVariant
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         EFFECTS.chunked(6).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 row.forEach { fx ->
-                    val on = isOn(fx)
+                    val cols = colours(fx)
+                    val on = cols.isNotEmpty()
                     Box(
                         Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(8.dp))
-                            .background(if (on) accent else surface)
+                            .background(surface)
+                            .drawBehind {
+                                cols.forEachIndexed { k, c ->
+                                    val w = size.width / cols.size
+                                    drawRect(c, Offset(k * w, 0f), androidx.compose.ui.geometry.Size(w, size.height))
+                                }
+                            }
+                            .then(if (marked(fx)) Modifier.border(3.dp, Color.White, RoundedCornerShape(8.dp)) else Modifier)
                             .clickable { onTap(fx) }.padding(2.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -461,8 +479,11 @@ fun FxPage(state: FxState, hasSound: Boolean, busy: Boolean, onState: (FxState) 
         }
         Text(if (picked == null) "Tap a square, then tap X or Y on a pad to put it there." else "Now tap X or Y on a pad for $picked.",
             fontSize = 11.sp, color = LocalAppColors.current.muted)
-        val used = state.pads.flatMap { listOf(it.xFx, it.yFx) }
-        EffectGrid({ fx -> fx == picked || (picked == null && fx in used) }) { fx -> picked = if (picked == fx) null else fx }
+        // Each square in the colour of the pad it is on (both colours if on both pads).
+        EffectGrid(
+            { fx -> state.pads.indices.filter { k -> fx == state.pads[k].xFx || fx == state.pads[k].yFx }.map { colours[it] } },
+            { fx -> fx == picked },
+        ) { fx -> picked = if (picked == fx) null else fx }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!state.isEmpty) {
