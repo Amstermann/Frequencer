@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -77,8 +79,10 @@ private fun PageTitle(title: String) {
 }
 
 /**
- * One reel, as in the H6 preview: its name (tap to lock it, a lock shows), the value before
- * (tap to go back), the current one in a pill, and the one after (tap to go on).
+ * One reel, as in the H6 preview: its name (tap to lock it from Spin, a lock shows), the value
+ * before, the current one in the pill and the one after. Drag it up or down to roll it; flick
+ * it quickly and it keeps spinning like a fruit machine, slows down and lands on a value. Tap
+ * the value above or below to move to it.
  */
 @Composable
 private fun Reel(
@@ -93,12 +97,24 @@ private fun Reel(
     val cs = MaterialTheme.colorScheme
     val muted = LocalAppColors.current.muted
     val n = items.size
-    val prev = (index - 1 + n) % n
-    val next = (index + 1) % n
+    val scope = rememberCoroutineScope()
+    val pick by rememberUpdatedState(onPick)
+    val pos = remember { androidx.compose.animation.core.Animatable(index.toFloat()) }
+    var rolling by remember { mutableStateOf(false) }
+    fun wrap(i: Int) = ((i % n) + n) % n
+    // A new value from outside (Spin, a tap): roll the short way to it.
+    LaunchedEffect(index) {
+        if (rolling) return@LaunchedEffect
+        val base = Math.round(pos.value)
+        val step = ((index - wrap(base)) + n) % n
+        val delta = if (step > n / 2) step - n else step
+        if (delta != 0) pos.animateTo((base + delta).toFloat(), androidx.compose.animation.core.tween(250))
+    }
+    val rowH = 32.dp
     Column(
         modifier.clip(RoundedCornerShape(14.dp)).background(cs.surfaceVariant).padding(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
             Modifier.clip(RoundedCornerShape(6.dp)).clickable { onLock() }.padding(horizontal = 6.dp, vertical = 2.dp),
@@ -107,17 +123,67 @@ private fun Reel(
             Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (locked) cs.onSurface else muted)
             if (locked) Text(" \uD83D\uDD12", fontSize = 12.sp)
         }
-        Text(items[prev], fontSize = 13.sp, fontWeight = FontWeight.Bold, color = muted, maxLines = 1,
-            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { onPick(prev) }.padding(horizontal = 6.dp, vertical = 2.dp))
-        Text(
-            items[index], fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, color = Color(0xFF16181C),
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
-                .background(if (locked) cs.primary.copy(alpha = .6f) else cs.primary)
-                .clickable { onPick(next) }.padding(vertical = 8.dp),
-        )
-        Text(items[next], fontSize = 13.sp, fontWeight = FontWeight.Bold, color = muted, maxLines = 1,
-            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { onPick(next) }.padding(horizontal = 6.dp, vertical = 2.dp))
+        Box(
+            Modifier.fillMaxWidth().height(rowH * 3).clip(RoundedCornerShape(10.dp))
+                .pointerInput(n) {
+                    val rowPx = rowH.toPx()
+                    val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                    detectVerticalDragGestures(
+                        onDragStart = { tracker.resetTracking(); rolling = true },
+                        onDragEnd = {
+                            // Items per second; a quick flick goes a long way, then lands.
+                            val v = -tracker.calculateVelocity().y / rowPx
+                            val target = Math.round(pos.value + v * .45f).toFloat()
+                            val ms = (250 + kotlin.math.abs(target - pos.value) * 90).coerceAtMost(2500f).toInt()
+                            scope.launch {
+                                pos.animateTo(target, androidx.compose.animation.core.tween(ms, easing = androidx.compose.animation.core.FastOutSlowInEasing))
+                                rolling = false
+                                pick(wrap(target.toInt()))
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                pos.animateTo(Math.round(pos.value).toFloat())
+                                rolling = false
+                                pick(wrap(Math.round(pos.value)))
+                            }
+                        },
+                    ) { change, dy ->
+                        change.consume()
+                        tracker.addPosition(change.uptimeMillis, change.position)
+                        scope.launch { pos.snapTo(pos.value - dy / rowPx) }
+                    }
+                }
+                .pointerInput(n) {
+                    detectTapGestures { o ->
+                        val row = (o.y / rowH.toPx()).toInt()   // 0 above, 1 the pill, 2 below
+                        pick(wrap(Math.round(pos.value) + if (row == 0) -1 else 1))
+                    }
+                },
+        ) {
+            // The pill stays in the middle; the values roll through it.
+            Box(
+                Modifier.fillMaxWidth().height(rowH).align(Alignment.Center).clip(RoundedCornerShape(10.dp))
+                    .background(if (locked) cs.primary.copy(alpha = .6f) else cs.primary),
+            )
+            val v = pos.value
+            val first = kotlin.math.floor(v).toInt()
+            val frac = v - first
+            for (k in -2..2) {
+                val off = k - frac   // rows from the middle
+                if (kotlin.math.abs(off) > 1.6f) continue
+                val inPill = kotlin.math.abs(off) < .5f
+                Text(
+                    items[wrap(first + k)], maxLines = 1,
+                    fontSize = if (inPill) 14.sp else 13.sp,
+                    fontWeight = if (inPill) FontWeight.ExtraBold else FontWeight.Bold,
+                    color = if (inPill) Color(0xFF16181C) else muted,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().align(Alignment.Center)
+                        .offset { androidx.compose.ui.unit.IntOffset(0, (off * rowH.toPx()).roundToInt()) },
+                )
+            }
+        }
     }
 }
 

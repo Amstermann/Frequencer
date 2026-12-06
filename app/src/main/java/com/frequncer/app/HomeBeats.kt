@@ -37,6 +37,12 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
             DrumType.HIHAT to listOf(0, 2, 4, 6, 8, 10, 12, 14), DrumType.TOM to listOf(15))),
         Mood("Reggaeton", 0xFF3CC8A0, 95, mapOf(DrumType.KICK to listOf(0, 4, 8, 12), DrumType.SNARE to listOf(3, 6, 11, 14),
             DrumType.HIHAT to listOf(0, 2, 4, 6, 8, 10, 12, 14))),
+        Mood("EBM", 0xFFB0413E, 125, mapOf(DrumType.KICK to listOf(0, 4, 8, 12), DrumType.SNARE to listOf(4, 12),
+            DrumType.HIHAT to (0 until 16).toList(), DrumType.TOM to listOf(14), DrumType.OTHER to listOf(6))),
+        Mood("Synthpop", 0xFFC78BF0, 118, mapOf(DrumType.KICK to listOf(0, 8, 10), DrumType.SNARE to listOf(4, 12),
+            DrumType.HIHAT to listOf(0, 2, 4, 6, 8, 10, 12, 14), DrumType.OTHER to listOf(12))),
+        Mood("Trance", 0xFF5ED3F0, 138, mapOf(DrumType.KICK to listOf(0, 4, 8, 12), DrumType.SNARE to listOf(4, 12),
+            DrumType.HIHAT to listOf(2, 6, 10, 14), DrumType.OTHER to listOf(4, 12), DrumType.CRASH to listOf(0))),
     )
     val kits = listOf("Dusty", "Punchy", "Soft", "Crunchy", "808", "Vinyl", "Metal", "Airy")
     val grooves = listOf("Straight", "Swing", "Shuffle", "Half-time", "Laid back", "Push", "Drunk", "Bounce")
