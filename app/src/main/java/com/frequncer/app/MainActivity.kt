@@ -1255,7 +1255,12 @@ class MainActivity : ComponentActivity() {
 
                 chops.getOrNull(selectedChop)?.let { chop ->
                     val n = selectedChop
-                    Text("${chop.category.label}: put it in", style = MaterialTheme.typography.bodySmall)
+                    // In Other, the analysis type says what it is (e.g. Bass); the note if it has a pitch.
+                    val about = listOfNotNull(
+                        chop.type.label.takeIf { chop.category == DrumType.OTHER && chop.userCategory == null && chop.type.category == DrumType.OTHER },
+                        chop.note,
+                    ).joinToString(" ")
+                    Text("${chop.category.label}${if (about.isNotEmpty()) " ($about)" else ""}: put it in", style = MaterialTheme.typography.bodySmall)
                     CategoryButtons(chop.category) { t -> setChopCategory(n, t, s) }
                     if (chop.file != null) {
                         Text(
@@ -1274,30 +1279,17 @@ class MainActivity : ComponentActivity() {
                         }) { Text("Add to my sounds as ${chop.category.label}") }
                     }
                 }
-                // Found sounds, in the 6 categories. Tap one to hear it, then put it in any
-                // category or add it to my sounds.
-                DrumType.SHOWN.forEach { cat ->
-                    val ofCat = chops.withIndex().filter { it.value.category == cat }
-                    if (ofCat.isNotEmpty()) {
-                        Text("${cat.label} (${ofCat.size})", color = Color(cat.color), style = MaterialTheme.typography.titleSmall)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ofCat.forEachIndexed { i, (index, chop) ->
-                                // Named after its category; in Other, the analysis type says what it
-                                // is (e.g. Bass), unless the user put it there.
-                                val type = if (cat == DrumType.OTHER && chop.userCategory == null && chop.type.category == cat) chop.type.label else null
-                                FilterChip(
-                                    selected = index == selectedChop,
-                                    onClick = {
-                                        selectedChop = index
-                                        applyLocators(chop.start, chop.end)
-                                        moveCue(-1f)
-                                        NativeAudio.playSample()
-                                        samplePlaying = true
-                                    },
-                                    label = { Text(listOfNotNull("${cat.label} ${i + 1}", type, chop.note).joinToString(" "), color = Color(cat.color)) },
-                                )
-                            }
-                        }
+                // F2: found sounds in six coloured columns. Tap one to hear it, then put it in
+                // any category above or add it to my sounds.
+                if (chops.isNotEmpty()) {
+                    Text("Tap a hit to hear it and choose its category.", style = MaterialTheme.typography.bodySmall)
+                    ChopColumns(s.samples, chops, selectedChop) { index ->
+                        val chop = chops[index]
+                        selectedChop = index
+                        applyLocators(chop.start, chop.end)
+                        moveCue(-1f)
+                        NativeAudio.playSample()
+                        samplePlaying = true
                     }
                 }
                 if (chops.isNotEmpty()) {
