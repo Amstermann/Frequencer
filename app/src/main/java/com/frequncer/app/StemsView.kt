@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.abs
 
 /** Colour of a stem by its name (the full mix is grey). */
-fun stemColour(label: String): Color = when (label) {
+fun stemColour(label: String): Color = DrumType.entries.firstOrNull { it.label == label }?.let { Color(it.color) } ?: when (label) {
     "Drums" -> Color(DrumType.KICK.color)
     "Bass" -> Color(DrumType.TOM.color)
     "Vocals" -> Color(DrumType.CRASH.color)

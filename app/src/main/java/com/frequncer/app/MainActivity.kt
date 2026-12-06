@@ -287,8 +287,29 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Frees the old stems before making new ones: long sounds need the memory. */
+    /** The drums stem of the last separation (the stems list holds the 6 categories). */
+    private var drumsStemRaw: Sound? = null
+    private val drumsStem: Sound? get() = drumsStemRaw.takeIf { stems.isNotEmpty() }
+
+    /**
+     * Turns a separation into the 6 category stems: Analyse finds the hits in [drums], each goes
+     * to its drum's stem; [rest] (bass, vocals, ...) and what is left of the drums are Other.
+     */
+    private suspend fun sixStems(label: String, input: Sound, drums: Sound, rest: List<FloatArray>): List<Pair<String, Sound>> {
+        val amount = chopAmount
+        val six = withContext(Dispatchers.Default) {
+            val chopsFound = parseChops(NativeAudio.analyze(drums.samples, drums.sampleRate, amount, 0f, 1f))
+            SixStems.split(drums.samples, rest, drums.sampleRate, SixStems.hitsOf(chopsFound, drums.samples.size))
+        }
+        drumsStemRaw = drums
+        return listOf(label to input) + DrumType.SHOWN.mapIndexed { i, t ->
+            t.label to Sound("${input.name} - ${t.label}", six[i], drums.sampleRate)
+        }
+    }
+
     private fun dropOldStems() {
         stems = emptyList()
+        drumsStemRaw = null
         hitMarks = emptyList()
         undo.clear(HITS_SCOPE)
         hitSource = null
@@ -340,10 +361,9 @@ class MainActivity : ComponentActivity() {
         try {
             val parts = withContext(Dispatchers.Default) { NativeAudio.separateStems(input.samples, input.sampleRate) }
             if (parts.isEmpty() || parts[0].isEmpty()) return false  // stopped
-            if (id == loadId) stems = listOf(label to input) +
-                listOf("Drums", "Bass", "Other").mapIndexed { i, name ->
-                    name to Sound("${input.name} - $name", parts[i], input.sampleRate)
-                }
+            if (id != loadId) return true
+            val six = sixStems(label, input, Sound("${input.name} - Drums", parts[0], input.sampleRate), listOf(parts[1], parts[2]))
+            if (id == loadId) stems = six
             return true
         } finally {
             separating = false
@@ -371,10 +391,11 @@ class MainActivity : ComponentActivity() {
             stemsStartedAt = System.currentTimeMillis()
             aiSeparating = true
             val parts = withContext(Dispatchers.Default) { AiStems.separate(ctx, input) { } }
-            if (id == loadId) stems = listOf(label to input) +
-                AiStems.STEM_NAMES.mapIndexed { i, name ->
-                    name to Sound("${input.name} - $name", parts[i], AiStems.SAMPLE_RATE)
-                }
+            if (id != loadId) return true
+            val d = AiStems.STEM_NAMES.indexOf("Drums")
+            val six = sixStems(label, input, Sound("${input.name} - Drums", parts[d], AiStems.SAMPLE_RATE),
+                parts.filterIndexed { i, _ -> i != d })
+            if (id == loadId) stems = six
             return true
         } catch (e: AiStems.StoppedException) {
             return false
@@ -1304,7 +1325,7 @@ class MainActivity : ComponentActivity() {
                         drumHits = emptyList()
                         scope.launch {
                             try {
-                                if (stems.none { it.first == "Drums" }) {
+                                if (drumsStem == null) {
                                     val input = stemInput()
                                     if (input == null) {
                                         status = "Selection is too short: drag the green and red flags apart"
@@ -1322,7 +1343,7 @@ class MainActivity : ComponentActivity() {
                                         return@launch
                                     }
                                 }
-                                val drums = stems.firstOrNull { it.first == "Drums" }?.second
+                                val drums = drumsStem
                                 if (drums == null) {
                                     status = "Could not make the drums stem"
                                     return@launch
@@ -1682,7 +1703,7 @@ class MainActivity : ComponentActivity() {
         Text("Drum groove", style = MaterialTheme.typography.titleSmall)
         Button(
             onClick = {
-                val drums = stems.firstOrNull { it.first == "Drums" }?.second ?: s
+                val drums = drumsStem ?: s
                 grooveBusy = true
                 grooveProgressValue = 0f
                 grooveStartedAt = System.currentTimeMillis()
