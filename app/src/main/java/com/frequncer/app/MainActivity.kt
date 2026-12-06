@@ -22,6 +22,8 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -943,7 +945,7 @@ class MainActivity : ComponentActivity() {
 
             if (builtInSounds.isNotEmpty()) {
                 Text("Built-in sounds", style = MaterialTheme.typography.titleSmall)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     builtInSounds.forEach { file ->
                         FilterChip(
                             selected = sound?.name == file,
@@ -963,7 +965,15 @@ class MainActivity : ComponentActivity() {
 
             sound?.let { s ->
                 if (page == Page.SOUND || page == Page.CHOP || page == Page.STEMS || page == Page.EXPORT || page == Page.EDIT) {
+                // F1: on the Sound page the wave runs top to bottom; a strip on the right is free
+                // for scrolling the page and shows the flag times.
+                val vertical = page == Page.SOUND
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                BoxWithConstraints(if (vertical) Modifier.weight(1f) else Modifier.fillMaxWidth()) {
+                val across = maxWidth
                 WaveformEditor(
+                    modifier = if (vertical) Modifier.verticalTrack(length = 440.dp, thickness = across) else Modifier,
+                    thickness = if (vertical) across else 180.dp,
                     samples = s.samples,
                     start = startLoc,
                     end = endLoc,
@@ -994,6 +1004,15 @@ class MainActivity : ComponentActivity() {
                         }
                     },
                 )
+                }
+                if (vertical) {
+                    Column(Modifier.width(52.dp).height(440.dp), verticalArrangement = Arrangement.SpaceBetween) {
+                        Text("%.2f s".format(startLoc * s.seconds), color = Color(0xFF3FB950), style = MaterialTheme.typography.bodySmall)
+                        Text("%.1f s\ntotal".format(s.seconds), color = LocalAppColors.current.muted, style = MaterialTheme.typography.bodySmall)
+                        Text("%.2f s".format(endLoc * s.seconds), color = Color(0xFFF85149), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                }
                 Text(
                     "Start %.2f s   End %.2f s   (tap to set the playhead, drag a flag, pinch to zoom)"
                         .format(startLoc * s.seconds, endLoc * s.seconds),

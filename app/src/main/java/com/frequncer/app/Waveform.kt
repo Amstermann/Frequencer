@@ -21,7 +21,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.layout
+import androidx.compose.foundation.layout.size
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -98,6 +102,8 @@ fun WaveformEditor(
     beats: List<Float> = emptyList(),
     bars: List<Float> = emptyList(),
     parts: List<Triple<Float, Float, Color>> = emptyList(),
+    // Height of the wave strip (its width when it is turned on its side with [verticalTrack]).
+    thickness: Dp = 180.dp,
 ) {
     val summary = remember(samples) { PeakSummary(samples) }
     // Visible window: [viewStart, viewStart + 1/zoom]. Reset when the sound changes.
@@ -121,7 +127,7 @@ fun WaveformEditor(
     Canvas(
         modifier
             .fillMaxWidth()
-            .height(180.dp)
+            .height(thickness)
             .background(Color(0xFF1B1F24))
             .pointerInput(samples) {
                 awaitEachGesture {
@@ -269,3 +275,18 @@ fun WaveformEditor(
         }
     }
 }
+
+/**
+ * Turns a left-to-right strip on its side: [length] tall and [thickness] wide, the strip's start
+ * at the top. Touches are turned with it, so flags, taps and pinch work the same way.
+ */
+fun Modifier.verticalTrack(length: Dp, thickness: Dp): Modifier = this
+    .size(width = thickness, height = length)
+    .layout { measurable, constraints ->
+        val w = constraints.maxWidth
+        val h = constraints.maxHeight
+        val p = measurable.measure(Constraints.fixed(h, w))
+        layout(w, h) {
+            p.placeWithLayer((w - p.width) / 2, (h - p.height) / 2) { rotationZ = 90f }
+        }
+    }
