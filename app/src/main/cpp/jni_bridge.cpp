@@ -304,6 +304,12 @@ Java_com_frequncer_app_NativeAudio_seqSetFeel(JNIEnv* env, jobject, jboolean on,
 }
 
 JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_seqSetVelocity(JNIEnv*, jobject, jint row, jint step, jfloat v) {
+    if (!engine) engine = std::make_unique<AudioEngine>();
+    engine->sequencer().setUserVelocity(row, step, v);
+}
+
+JNIEXPORT void JNICALL
 Java_com_frequncer_app_NativeAudio_seqPlay(JNIEnv*, jobject) {
     if (engine) engine->sequencer().play();
 }

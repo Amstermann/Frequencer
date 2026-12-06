@@ -64,6 +64,13 @@ void testFeel() {
     assert(seq.velocity(0, 2) == 1.0f);  // feel off: full loudness
     seq.setFeelOn(true);
     assert(std::fabs(seq.velocity(0, 2) - 0.4f) < 1e-6f && seq.velocity(1, 2) == 1.0f);
+    // The user's velocity (hat lane) applies with feel on (times the groove's) and off.
+    seq.setUserVelocity(0, 2, 0.5f);
+    assert(std::fabs(seq.velocity(0, 2) - 0.2f) < 1e-6f);
+    seq.setFeelOn(false);
+    assert(std::fabs(seq.velocity(0, 2) - 0.5f) < 1e-6f);
+    seq.setUserVelocity(0, 2, 1.0f);
+    seq.setFeelOn(true);
     seq.play();
     std::vector<long> at;
     std::vector<int> steps;

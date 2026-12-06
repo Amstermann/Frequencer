@@ -1,5 +1,8 @@
 package com.frequncer.app
 
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -185,6 +188,39 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
 
     fun clearPattern() = setPattern(List(types.size) { 0 })
 
+    // ---- 8 patterns (A to H), each with its own hi-hat velocity lane ----
+    var patternIndex by mutableIntStateOf(0)
+        private set
+    private val slots = MutableList(8) { List(types.size) { 0 } }
+    private val hatSlots = MutableList(8) { List(16) { 1f } }
+    /** Hi-hat loudness per step (0..1) of the pattern being played. */
+    var hatVelocity by mutableStateOf(List(16) { 1f })
+        private set
+
+    /** Keeps the current pattern in its slot and switches to pattern [k] (0 = A). */
+    fun selectPattern(k: Int) {
+        if (k == patternIndex || k !in slots.indices) return
+        slots[patternIndex] = rows
+        hatSlots[patternIndex] = hatVelocity
+        patternIndex = k
+        setPattern(slots[k])
+        hatSlots[k].forEachIndexed { step, v -> setHatVelocity(step, v) }
+    }
+
+    /** Copies the current pattern into pattern [k] (keeps playing the current one). */
+    fun copyPatternTo(k: Int) {
+        if (k !in slots.indices) return
+        slots[k] = rows
+        hatSlots[k] = hatVelocity
+    }
+
+    fun setHatVelocity(step: Int, v: Float) {
+        if (step !in 0 until 16) return
+        val c = v.coerceIn(0.05f, 1f)
+        hatVelocity = hatVelocity.toMutableList().also { it[step] = c }
+        NativeAudio.seqSetVelocity(DrumType.HIHAT.ordinal, step, c)
+    }
+
     fun changeBpm(value: Float) {
         bpm = value
         NativeAudio.seqSetBpm(value)
@@ -349,8 +385,29 @@ fun DrumMachineScreen(dm: DrumMachine, onStatus: (String) -> Unit) {
             )
         }
 
+        // F6: 8 patterns, A to H. Tap one to play and edit it; "Copy to next" starts a variation.
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            "ABCDEFGH".forEachIndexed { k, letter ->
+                val on = dm.patternIndex == k
+                Box(
+                    Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(8.dp))
+                        .background(if (on) MaterialTheme.colorScheme.primary else LocalAppColors.current.surface2)
+                        .clickable { dm.selectPattern(k) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("$letter", fontWeight = FontWeight.Bold, color = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+                }
+            }
+        }
+        if (dm.patternIndex < 7) {
+            OutlinedButton(onClick = {
+                dm.copyPatternTo(dm.patternIndex + 1)
+                onStatus("Pattern ${"ABCDEFGH"[dm.patternIndex]} copied to ${"ABCDEFGH"[dm.patternIndex + 1]}")
+            }) { Text("Copy to ${"ABCDEFGH"[dm.patternIndex + 1]}") }
+        }
+
         // Pattern: one row per drum, 16 steps; beats shaded in fours, the playing step lit.
-        Text("Pattern", style = MaterialTheme.typography.titleSmall)
+        Text("Pattern ${"ABCDEFGH"[dm.patternIndex]}", style = MaterialTheme.typography.titleSmall)
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             dm.types.forEachIndexed { row, type ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -378,6 +435,35 @@ fun DrumMachineScreen(dm: DrumMachine, onStatus: (String) -> Unit) {
                 }
             }
         }
+        // D5: hi-hat velocity lane. Drag up and down across the bars to set each step's loudness.
+        Text("Hat velocity (drag the bars)", style = MaterialTheme.typography.bodySmall)
+        val hatColour = Color(DrumType.HIHAT.color)
+        Row(
+            Modifier.padding(start = 44.dp).height(50.dp)
+                .pointerInput(Unit) {
+                    fun set(x: Float, y: Float) {
+                        val step = (x / size.width * 16).toInt().coerceIn(0, 15)
+                        dm.setHatVelocity(step, 1f - y / size.height)
+                    }
+                    detectDragGestures(onDragStart = { set(it.x, it.y) }) { change, _ ->
+                        change.consume()
+                        set(change.position.x, change.position.y)
+                    }
+                }
+                .pointerInput(Unit) { detectTapGestures { set2 -> dm.setHatVelocity((set2.x / size.width * 16).toInt().coerceIn(0, 15), 1f - set2.y / size.height) } },
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            for (st in 0 until 16) {
+                val on = dm.isOn(DrumType.HIHAT.ordinal, st)
+                Box(
+                    Modifier.padding(end = if (st % 4 == 3) 3.dp else 1.dp).width(17.dp)
+                        .fillMaxHeight(if (on) dm.hatVelocity[st] else 0.1f)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(if (on) hatColour else Color(0xFF2E333B)),
+                )
+            }
+        }
+
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Button(onClick = { dm.togglePlay() }) { Text(if (dm.playing) "Stop" else "Play") }
             OutlinedButton(onClick = { dm.edit("Clear pattern") { dm.clearPattern() } }) { Text("Clear") }

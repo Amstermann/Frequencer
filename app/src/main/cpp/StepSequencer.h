@@ -19,6 +19,8 @@ public:
     StepSequencer() {
         for (auto& row : velocity_)
             for (auto& v : row) v.store(1.0f);
+        for (auto& row : userVelocity_)
+            for (auto& v : row) v.store(1.0f);
         for (auto& o : offsetMs_) o.store(0.0f);
     }
 
@@ -31,10 +33,15 @@ public:
     void setVelocity(int row, int step, float v) {
         if (row >= 0 && row < kRows && step >= 0 && step < kSteps) velocity_[row][step].store(std::clamp(v, 0.0f, 1.0f));
     }
-    // Loudness to play this row's hit on this step (1 without groove feel).
+    // Loudness the user set for a row's step (e.g. the hi-hat velocity lane), with or without feel.
+    void setUserVelocity(int row, int step, float v) {
+        if (row >= 0 && row < kRows && step >= 0 && step < kSteps) userVelocity_[row][step].store(std::clamp(v, 0.0f, 1.0f));
+    }
+    // Loudness to play this row's hit on this step: the user's, times the groove's when feel is on.
     float velocity(int row, int step) const {
-        if (!feelOn_.load() || row < 0 || row >= kRows || step < 0 || step >= kSteps) return 1.0f;
-        return velocity_[row][step].load();
+        if (row < 0 || row >= kRows || step < 0 || step >= kSteps) return 1.0f;
+        const float user = userVelocity_[row][step].load();
+        return feelOn_.load() ? user * velocity_[row][step].load() : user;
     }
 
     void setStep(int row, int step, bool on) {
@@ -116,6 +123,7 @@ private:
     int step_ = 0;     // next step to play (audio thread only)
 
     std::array<std::array<std::atomic<float>, kSteps>, kRows> velocity_;
+    std::array<std::array<std::atomic<float>, kSteps>, kRows> userVelocity_;
     std::array<std::atomic<float>, kSteps> offsetMs_;
     std::atomic<bool> feelOn_{false};
     // Steps whose time has been worked out but not reached yet (audio thread only).

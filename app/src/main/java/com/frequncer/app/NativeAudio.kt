@@ -53,6 +53,8 @@ object NativeAudio {
     /** Drum machine: rows 0..4 = kick, snare, hi-hat, crash, tom; 16 steps of 16th notes. */
     external fun seqSetStep(row: Int, step: Int, on: Boolean)
     external fun seqSetBpm(bpm: Float)
+    /** Loudness (0..1) of one row's step, set by the user (velocity lane). */
+    external fun seqSetVelocity(row: Int, step: Int, v: Float)
     external fun seqPlay()
     external fun seqStop()
     /** Step being heard now, or -1 when stopped. */
