@@ -235,10 +235,52 @@ fun EditPage(
             })
         }, params.label(i))
     }
+    Text("Envelope (ADSR)", style = MaterialTheme.typography.titleSmall)
+    EnvelopeCurve(params)
+    val env = listOf(params.attack, params.decay, params.sustain, params.release)
+    listOf("Attack", "Decay", "Sustain", "Release").forEachIndexed { i, n ->
+        LabeledSlider(n, env[i], { v ->
+            onParams(when (i) {
+                0 -> params.copy(attack = v)
+                1 -> params.copy(decay = v)
+                2 -> params.copy(sustain = v)
+                else -> params.copy(release = v)
+            })
+        }, params.envLabel(i))
+    }
     Text("Edits play straight away with Play. Save keeps the edited sound (between the flags).", style = MaterialTheme.typography.bodySmall, color = LocalAppColors.current.muted)
     Text("Save puts it in this folder of My sounds:", style = MaterialTheme.typography.bodySmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         DrumType.SHOWN.forEach { t -> FilterChip(selected = cat == t, onClick = { onCat(t) }, label = { Text(t.label, color = Color(t.color)) }) }
+    }
+}
+
+/** The ADSR shape: attack and decay at their real lengths, sustain held, release at the end. */
+@Composable
+private fun EnvelopeCurve(p: EditParams) {
+    val colour = MaterialTheme.colorScheme.primary
+    val bg = MaterialTheme.colorScheme.surfaceVariant
+    Canvas(Modifier.fillMaxWidth().height(70.dp).clip(RoundedCornerShape(8.dp)).background(bg)) {
+        // 4 s across: attack and decay up to 1 s each, a held part, release up to 2 s.
+        val total = 1000f + 1000f + 600f + 2000f
+        val w = size.width
+        val h = size.height - 8f
+        fun x(ms: Float) = ms / total * w
+        val y0 = size.height - 4f
+        val top = 4f
+        val sy = top + (1f - p.sustain) * h
+        val ax = x(p.attackMs)
+        val dx = ax + x(p.decayMs)
+        val rx = w - x(p.releaseMs)
+        val holdEnd = maxOf(dx, rx)
+        val path = androidx.compose.ui.graphics.Path().apply {
+            moveTo(0f, if (p.attackMs > 0f) y0 else top)
+            lineTo(ax, top)
+            lineTo(dx, sy)
+            lineTo(holdEnd, sy)
+            lineTo(w, y0)
+        }
+        drawPath(path, colour, style = androidx.compose.ui.graphics.drawscope.Stroke(4f))
     }
 }
 

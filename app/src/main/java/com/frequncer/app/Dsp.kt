@@ -21,6 +21,11 @@ data class EditParams(
     val filter: Float = .5f,
     val reverse: Boolean = false,
     val normalize: Boolean = false,
+    // ADSR envelope; off at attack 0, decay 0, sustain 1, release 0.
+    val attack: Float = 0f,
+    val decay: Float = 0f,
+    val sustain: Float = 1f,
+    val release: Float = 0f,
 ) {
     val gainDb: Float get() = (gain - .5f) * 48f                 // -24..+24 dB
     val semitones: Int get() = ((tune - .5f) * 24f).toInt()     // -12..+12
@@ -33,6 +38,16 @@ data class EditParams(
         else -> null
     }
     val isNeutral: Boolean get() = this == EditParams()
+    val attackMs: Float get() = attack * attack * 1000f     // 0..1 s
+    val decayMs: Float get() = decay * decay * 1000f        // 0..1 s
+    val releaseMs: Float get() = release * release * 2000f  // 0..2 s
+    val hasEnvelope: Boolean get() = attack > 0f || decay > 0f || sustain < 1f || release > 0f
+    fun envLabel(i: Int): String = when (i) {
+        0 -> "%.0f ms".format(attackMs)
+        1 -> "%.0f ms".format(decayMs)
+        2 -> "${(sustain * 100).toInt()}%"
+        else -> "%.0f ms".format(releaseMs)
+    }
 
     fun label(i: Int): String = when (i) {
         0 -> "%+.1f dB".format(gainDb)
@@ -52,6 +67,7 @@ object Dsp {
         if (p.semitones != 0) x = resample(x, 2f.pow(p.semitones / 12f))
         if (abs(p.stretchFactor - 1f) > .01f) x = stretch(x, p.stretchFactor, rate)
         p.filterHz?.let { hz -> x = if (hz < 0) biquad(x, rate, -hz, lowPass = true) else biquad(x, rate, hz, lowPass = false) }
+        if (p.hasEnvelope) envelope(x, rate, p)
         if (p.drive > 0f) x = drive(x, p.drive)
         if (p.gainDb != 0f) {
             val g = 10f.pow(p.gainDb / 20f)
@@ -60,6 +76,27 @@ object Dsp {
         if (p.normalize) normalize(x)
         for (i in x.indices) x[i] = x[i].coerceIn(-1f, 1f)
         return x
+    }
+
+    /**
+     * ADSR on a one-shot sound, in place: rises over the attack, falls to the sustain level
+     * over the decay, holds, and fades to silence over the last release time of the sound.
+     */
+    fun envelope(x: FloatArray, rate: Int, p: EditParams) {
+        val n = x.size
+        val a = (p.attackMs / 1000f * rate).toInt()
+        val d = (p.decayMs / 1000f * rate).toInt()
+        val r = (p.releaseMs / 1000f * rate).toInt().coerceAtMost(n)
+        val s = p.sustain.coerceIn(0f, 1f)
+        for (i in 0 until n) {
+            var g = when {
+                i < a -> i.toFloat() / a
+                i < a + d -> 1f - (1f - s) * (i - a).toFloat() / d
+                else -> s
+            }
+            if (r > 0 && i >= n - r) g *= (n - i).toFloat() / r
+            x[i] *= g
+        }
     }
 
     /** Plays [x] [ratio] times faster (higher and shorter), linear interpolation. */
