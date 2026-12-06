@@ -321,7 +321,7 @@ private fun EffectGrid(colours: (String) -> List<Color>, marked: (String) -> Boo
                                     drawRect(c, Offset(k * w, 0f), androidx.compose.ui.geometry.Size(w, size.height))
                                 }
                             }
-                            .then(if (marked(fx)) Modifier.border(3.dp, Color.White, RoundedCornerShape(8.dp)) else Modifier)
+                            .then(if (marked(fx)) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, RoundedCornerShape(8.dp)) else Modifier)
                             .clickable { onTap(fx) }.padding(2.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -477,8 +477,26 @@ fun FxPage(state: FxState, hasSound: Boolean, busy: Boolean, onState: (FxState) 
                 picked = null
             }
         }
-        Text(if (picked == null) "Tap a square, then tap X or Y on a pad to put it there." else "Now tap X or Y on a pad for $picked.",
-            fontSize = 11.sp, color = LocalAppColors.current.muted)
+        Text(if (picked == null) "Tap a square to choose an effect, then where it goes." else "Put $picked on:",
+            fontSize = 12.sp, color = if (picked == null) LocalAppColors.current.muted else MaterialTheme.colorScheme.onSurface)
+        picked?.let { fx ->
+            // Where the picked effect goes: an axis of a pad, in that pad's colour.
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                state.pads.forEachIndexed { k, pad ->
+                    listOf(true, false).forEach { isX ->
+                        Button(
+                            onClick = {
+                                onState(state.copy(pads = state.pads.toMutableList().also { it[k] = if (isX) pad.copy(xFx = fx) else pad.copy(yFx = fx) }))
+                                picked = null
+                            },
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = colours[k], contentColor = Color(0xFF16181C)),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp),
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Pad ${k + 1} ${if (isX) "X" else "Y"}", fontSize = 11.sp, maxLines = 1) }
+                    }
+                }
+            }
+        }
         // Each square in the colour of the pad it is on (both colours if on both pads).
         EffectGrid(
             { fx -> state.pads.indices.filter { k -> fx == state.pads[k].xFx || fx == state.pads[k].yFx }.map { colours[it] } },
