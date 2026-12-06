@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,6 +77,77 @@ private fun PageTitle(title: String) {
     Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
 }
 
+const val REEL_SPIN_MS = 1100L
+const val REEL_STAGGER_MS = 350L
+
+/**
+ * One fruit-machine reel: its name (tap to lock it, a lock shows), and a window where the
+ * values roll past. A Spin rolls it a few times round and it lands on [index], each reel
+ * ([order]) a little after the one before; a locked reel stays still. Tap the window to turn it one.
+ */
+@Composable
+private fun Reel(
+    label: String,
+    items: List<String>,
+    index: Int,
+    locked: Boolean,
+    spins: Int,
+    order: Int,
+    onLock: () -> Unit,
+    onTurn: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val pos = remember { androidx.compose.animation.core.Animatable(index.toFloat()) }
+    var lastSpins by remember { mutableIntStateOf(spins) }
+    LaunchedEffect(index, spins) {
+        val n = items.size
+        val spun = spins != lastSpins
+        lastSpins = spins
+        val base = kotlin.math.floor(pos.value).toInt()
+        val cur = ((base % n) + n) % n
+        val step = (index - cur + n) % n
+        val loops = if (spun && !locked) 3 else 0
+        if (step == 0 && loops == 0) return@LaunchedEffect
+        val target = (base + step + loops * n).toFloat()
+        val ms = if (loops > 0) REEL_SPIN_MS + order * REEL_STAGGER_MS else 250L
+        pos.animateTo(target, androidx.compose.animation.core.tween(ms.toInt(), easing = androidx.compose.animation.core.FastOutSlowInEasing))
+    }
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier.clip(RoundedCornerShape(14.dp)).background(cs.surfaceVariant).padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(
+            Modifier.clip(RoundedCornerShape(6.dp)).clickable { onLock() }.padding(horizontal = 6.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, fontSize = 12.sp, fontWeight = if (locked) FontWeight.Bold else FontWeight.Normal,
+                color = if (locked) cs.onSurface else LocalAppColors.current.muted)
+            if (locked) Text(" \uD83D\uDD12", fontSize = 12.sp)
+        }
+        val itemH = 34.dp
+        Box(
+            Modifier.padding(top = 4.dp).fillMaxWidth().height(itemH).clip(RoundedCornerShape(8.dp))
+                .background(if (locked) cs.primary.copy(alpha = .55f) else cs.primary)
+                .clickable { onTurn() },
+        ) {
+            val v = pos.value
+            val first = kotlin.math.floor(v).toInt()
+            val frac = v - first
+            val n = items.size
+            for (k in -1..1) {
+                val i = (((first + k) % n) + n) % n
+                Text(
+                    items[i], fontWeight = FontWeight.ExtraBold, maxLines = 1, fontSize = 13.sp, color = cs.onPrimary,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().align(Alignment.Center)
+                        .offset { androidx.compose.ui.unit.IntOffset(0, ((k - frac) * itemH.toPx()).roundToInt()) },
+                )
+            }
+        }
+    }
+}
+
 /** A round dial: drag up or right to turn it up. */
 @Composable
 fun Dial(label: String, value: Float, onChange: (Float) -> Unit, valueText: String, size: Int = 88) {
@@ -116,9 +188,13 @@ fun HomePage(home: HomeBeats, dm: DrumMachine, onStatus: (String) -> Unit) {
         kotlinx.coroutines.delay(300)
         onStatus(home.make())
     }
+    LaunchedEffect(home.hits) {
+        if (!home.made || home.hits == home.madeHits) return@LaunchedEffect
+        kotlinx.coroutines.delay(300)
+        onStatus(home.make())
+    }
     LaunchedEffect(home.bpm) { if (home.made) dm.changeBpm(home.bpm.toFloat()) }
-    PageTitle("Home")
-    Text("Tap a mood for an instant beat", color = LocalAppColors.current.muted, fontSize = 12.sp)
+    var spins by remember { mutableIntStateOf(0) }
     home.moods.chunked(3).forEach { rowMoods ->
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             rowMoods.forEach { m ->
@@ -135,32 +211,53 @@ fun HomePage(home: HomeBeats, dm: DrumMachine, onStatus: (String) -> Unit) {
             }
         }
     }
-    // Reels: tap one to turn it, or Spin for all three.
+    // Reels: tap one to turn it, Spin turns all that are not locked (tap a reel's name to lock it).
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf(Triple("Kit", home.kits, home.kit), Triple("Groove", home.grooves, home.groove), Triple("FX", home.fxs, home.fx)).forEachIndexed { k, (lab, list, idx) ->
-            Column(
-                Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable {
-                        when (k) {
-                            0 -> home.kit = (home.kit + 1) % list.size
-                            1 -> home.groove = (home.groove + 1) % list.size
-                            else -> home.fx = (home.fx + 1) % list.size
-                        }
-                        onStatus(home.make())
+        val reels = listOf(
+            Triple("Kit", home.kits, home.kit) to home.kitLocked,
+            Triple("Groove", home.grooves, home.groove) to home.grooveLocked,
+            Triple("FX", home.fxs, home.fx) to home.fxLocked,
+        )
+        reels.forEachIndexed { k, (reel, locked) ->
+            val (lab, list, idx) = reel
+            Reel(
+                label = lab, items = list, index = idx, locked = locked, spins = spins, order = k,
+                onLock = {
+                    when (k) {
+                        0 -> home.kitLocked = !home.kitLocked
+                        1 -> home.grooveLocked = !home.grooveLocked
+                        else -> home.fxLocked = !home.fxLocked
                     }
-                    .padding(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(lab, fontSize = 11.sp, color = LocalAppColors.current.muted)
-                Text(list[idx], fontWeight = FontWeight.ExtraBold, maxLines = 1, modifier = Modifier.padding(top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.primary).padding(6.dp), color = MaterialTheme.colorScheme.onPrimary)
-            }
+                },
+                onTurn = {
+                    when (k) {
+                        0 -> home.kit = (home.kit + 1) % list.size
+                        1 -> home.groove = (home.groove + 1) % list.size
+                        else -> home.fx = (home.fx + 1) % list.size
+                    }
+                    onStatus(home.make())
+                },
+                modifier = Modifier.weight(1f),
+            )
         }
     }
-    Button(onClick = { home.spin(); onStatus(home.make()) }, modifier = Modifier.fillMaxWidth().height(60.dp)) { Text("Spin", fontSize = 22.sp) }
+    Button(onClick = {
+        home.spin()
+        spins++
+        // The beat starts when the last reel has stopped.
+        scope.launch {
+            kotlinx.coroutines.delay(REEL_SPIN_MS + 2 * REEL_STAGGER_MS)
+            onStatus(home.make())
+        }
+    }, modifier = Modifier.fillMaxWidth().height(60.dp)) { Text("Spin", fontSize = 22.sp) }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
-        Dial("Energy", home.energy, { home.energy = it }, "${(home.energy * 100).roundToInt()}%")
-        Dial("Tempo", home.tempo, { home.tempo = it }, "${home.bpm} BPM")
+        Dial("Energy", home.energy, { home.energy = it }, "${(home.energy * 100).roundToInt()}%", size = 80)
+        Dial("Hits", home.hits, { home.hits = it }, when {
+            home.hits < .45f -> "More ${((.5f - home.hits) * 200).roundToInt()}%"
+            home.hits > .55f -> "Emptier ${((home.hits - .5f) * 200).roundToInt()}%"
+            else -> "As the mood"
+        }, size = 80)
+        Dial("Tempo", home.tempo, { home.tempo = it }, "${home.bpm} BPM", size = 80)
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Use my sounds", modifier = Modifier.weight(1f))

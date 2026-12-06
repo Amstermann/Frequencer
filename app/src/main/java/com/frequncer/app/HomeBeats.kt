@@ -31,10 +31,16 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
             DrumType.HIHAT to listOf(0, 2, 4, 6, 8, 10, 12, 14), DrumType.OTHER to listOf(15))),
         Mood("House", 0xFF5BBF6A, 124, mapOf(DrumType.KICK to listOf(0, 4, 8, 12), DrumType.SNARE to listOf(4, 12),
             DrumType.HIHAT to listOf(2, 6, 10, 14), DrumType.OTHER to listOf(3, 11), DrumType.CRASH to listOf(0))),
+        Mood("Trap", 0xFFE05AA0, 140, mapOf(DrumType.KICK to listOf(0, 6, 10), DrumType.SNARE to listOf(8),
+            DrumType.HIHAT to (0 until 16).toList(), DrumType.OTHER to listOf(8))),
+        Mood("Drum & bass", 0xFF4A7BF0, 172, mapOf(DrumType.KICK to listOf(0, 10), DrumType.SNARE to listOf(4, 12),
+            DrumType.HIHAT to listOf(0, 2, 4, 6, 8, 10, 12, 14), DrumType.TOM to listOf(15))),
+        Mood("Reggaeton", 0xFF3CC8A0, 95, mapOf(DrumType.KICK to listOf(0, 4, 8, 12), DrumType.SNARE to listOf(3, 6, 11, 14),
+            DrumType.HIHAT to listOf(0, 2, 4, 6, 8, 10, 12, 14))),
     )
-    val kits = listOf("Dusty", "Punchy", "Soft", "Crunchy")
-    val grooves = listOf("Straight", "Swing", "Shuffle", "Half-time")
-    val fxs = listOf("Clean", "Tape", "Room", "Crush")
+    val kits = listOf("Dusty", "Punchy", "Soft", "Crunchy", "808", "Vinyl", "Metal", "Airy")
+    val grooves = listOf("Straight", "Swing", "Shuffle", "Half-time", "Laid back", "Push", "Drunk", "Bounce")
+    val fxs = listOf("Clean", "Tape", "Room", "Crush", "Muffled", "Echo", "Flanger", "Radio")
 
     var mood by mutableIntStateOf(3)
     var energy by mutableFloatStateOf(.6f)
@@ -43,10 +49,18 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
     var kit by mutableIntStateOf(0)
     var groove by mutableIntStateOf(1)
     var fx by mutableIntStateOf(1)
+    /** Locked reels keep their value when you Spin. */
+    var kitLocked by mutableStateOf(false)
+    var grooveLocked by mutableStateOf(false)
+    var fxLocked by mutableStateOf(false)
+    /** Hits knob: 0.5 = the mood as it is, lower = more hits and drums, higher = emptier. */
+    var hits by mutableFloatStateOf(.5f)
     var made by mutableStateOf(false)
         private set
-    /** The Energy the current beat was made with. */
+    /** The Energy and Hits the current beat was made with. */
     var madeEnergy = -1f
+        private set
+    var madeHits = -1f
         private set
     private var seed = 1
 
@@ -57,12 +71,12 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
         tempo = ((moods[i].bpm - 70) / 110f).coerceIn(0f, 1f)
     }
 
-    /** Spin: new reels (then call make). */
+    /** Spin: new values on the reels that are not locked (then call make). */
     fun spin() {
         val r = Random(System.nanoTime())
-        kit = r.nextInt(kits.size)
-        groove = r.nextInt(grooves.size)
-        fx = r.nextInt(fxs.size)
+        if (!kitLocked) kit = r.nextInt(kits.size)
+        if (!grooveLocked) groove = r.nextInt(grooves.size)
+        if (!fxLocked) fx = r.nextInt(fxs.size)
         seed = r.nextInt()
     }
 
@@ -92,6 +106,7 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
         if (grooves[groove] == "Half-time") {
             steps.getValue(DrumType.SNARE).apply { clear(); add(8) }
         }
+        density(steps, r)
         val masks = DrumType.entries.map { t -> steps.getValue(t).fold(0) { acc, s -> acc or (1 shl s) } }
 
         // Kit: my sounds when asked and there are some, else drum sounds made here.
@@ -101,22 +116,66 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
             base ?: KitSound("${kits[kit]} ${t.label}", synth(t, kit, r), RATE)
         }.map { s -> KitSound(s.name, flavour(s.samples, s.sampleRate), s.sampleRate, s.file) }
 
-        // Groove: swing pushes the off 16ths late; hat accents on the beat.
-        val swingMs = when (grooves[groove]) { "Swing" -> 22f; "Shuffle" -> 40f; else -> 0f }
-        val offsets = FloatArray(16) { if (it % 2 == 1) swingMs else 0f }
+        // Groove: timing per 16th (ms, late +, early -) and loudness per drum and step.
+        val g = grooves[groove]
+        val swingMs = when (g) { "Swing" -> 22f; "Shuffle" -> 40f; "Bounce" -> 30f; else -> 0f }
+        val offsets = FloatArray(16) { st ->
+            when (g) {
+                "Laid back" -> (if (st % 2 == 1) 12f else 0f) + (if (st == 4 || st == 12) 18f else 0f)
+                "Push" -> if (st % 2 == 1) -14f else if (st % 4 == 2) -6f else 0f
+                "Drunk" -> r.nextFloat() * 28f
+                else -> if (st % 2 == 1) swingMs else 0f
+            }
+        }
         val velocities = FloatArray(96) { 1f }
+        if (g == "Bounce") {
+            // Hats louder on the off 16ths, softer on the beat.
+            val hat = DrumType.HIHAT.ordinal
+            for (st in 0 until 16) velocities[hat * 16 + st] = if (st % 2 == 1) 1f else .6f
+        }
+        val feelOn = offsets.any { it != 0f } || velocities.any { it != 1f }
 
         dm.edit("Home beat: ${m.name}") {
             DrumType.entries.forEachIndexed { i, _ -> dm.setSound(i, sounds[i]) }
             dm.setPattern(masks)
             dm.changeBpm(bpm.toFloat())
-            dm.setFeel(if (swingMs > 0f) GrooveFeel("${grooves[groove]} (Home)", offsets, velocities) else null)
+            dm.setFeel(if (feelOn) GrooveFeel("$g (Home)", offsets, velocities) else null)
         }
         for (s in 0 until 16) dm.setHatVelocity(s, if (s % 4 == 0) 1f else if (s % 2 == 0) .75f else .55f + r.nextFloat() * .2f)
         if (!dm.playing) dm.togglePlay()
         made = true
         madeEnergy = energy
+        madeHits = hits
         return "${m.name} at $bpm BPM: ${kits[kit]} kit, ${grooves[groove]}, ${fxs[fx]}"
+    }
+
+    /**
+     * The Hits knob on the pattern: to the left more kicks, ghost snares, hats, and toms,
+     * percussion and a crash brought in; to the right hits taken out until little is left.
+     */
+    private fun density(steps: Map<DrumType, MutableSet<Int>>, r: Random) {
+        val bias = .5f - hits   // > 0 more, < 0 fewer
+        val kick = steps.getValue(DrumType.KICK)
+        val snare = steps.getValue(DrumType.SNARE)
+        val hats = steps.getValue(DrumType.HIHAT)
+        if (bias > .05f) {
+            val b = bias * 2f   // 0..1
+            for (st in 0 until 16) {
+                if (st % 2 == 0 && r.nextFloat() < b * .35f) kick += st
+                if (st % 2 == 1 && r.nextFloat() < b * .3f) snare += st
+                if (r.nextFloat() < b * .9f) hats += st
+            }
+            if (b > .3f) repeat(1 + (b * 3).toInt()) { steps.getValue(DrumType.OTHER) += r.nextInt(16) }
+            if (b > .5f) steps.getValue(DrumType.TOM).addAll(listOf(12 + r.nextInt(4), 8 + r.nextInt(4)))
+            if (b > .7f) steps.getValue(DrumType.CRASH) += 0
+        } else if (bias < -.05f) {
+            val b = -bias * 2f  // 0..1
+            hats.removeAll { it % 4 != 0 && r.nextFloat() < b * 1.2f }
+            if (b > .5f) hats.removeAll { it % 8 != 0 }
+            kick.removeAll { it != 0 && r.nextFloat() < b }
+            snare.removeAll { r.nextFloat() < b * .7f && snare.size > 1 }
+            if (b > .25f) listOf(DrumType.OTHER, DrumType.TOM, DrumType.CRASH).forEach { steps.getValue(it).clear() }
+        }
     }
 
     /** The kit reel's flavour and the FX reel on one drum sound. */
@@ -125,12 +184,24 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
             "Dusty" -> Fx.apply("Crush", Dsp.biquad(x, rate, 6000f, lowPass = true), rate, .15f)
             "Punchy" -> Dsp.drive(x, .25f)
             "Soft" -> Dsp.biquad(x, rate, 9000f, lowPass = true).also { for (i in it.indices) it[i] *= .7f }
-            else -> Fx.apply("Crush", x, rate, .45f)
+            "808" -> Dsp.drive(Dsp.resample(x, .82f), .15f)   // lower and longer
+            "Vinyl" -> Dsp.biquad(x, rate, 7000f, lowPass = true).also { v ->
+                // A little crackle: rare soft clicks.
+                val c = Random(v.size)
+                for (i in v.indices) if (c.nextFloat() < .0015f) v[i] += (c.nextFloat() - .5f) * .25f
+            }
+            "Metal" -> Fx.apply("Comb filter", x, rate, .45f)
+            "Airy" -> Fx.apply("Timbre", Dsp.biquad(x, rate, 150f, lowPass = false), rate, .75f).also { for (i in it.indices) it[i] *= .8f }
+            else -> Fx.apply("Crush", x, rate, .45f)   // Crunchy
         }
         y = when (fxs[fx]) {
             "Tape" -> Dsp.drive(Fx.apply("Timbre", y, rate, .4f), .1f)
             "Room" -> Fx.apply("Reverb", y.copyOf(y.size + rate / 3), rate, .3f)
             "Crush" -> Fx.apply("Crush", y, rate, .4f)
+            "Muffled" -> Dsp.biquad(y, rate, 1200f, lowPass = true)
+            "Echo" -> Fx.apply("Delay", y.copyOf(y.size + rate * 2 / 3), rate, .35f)
+            "Flanger" -> Fx.apply("Flanger", y, rate, .5f)
+            "Radio" -> Dsp.drive(Dsp.biquad(Dsp.biquad(y, rate, 500f, lowPass = false), rate, 3000f, lowPass = true), .3f)
             else -> y
         }
         for (i in y.indices) y[i] = y[i].coerceIn(-1f, 1f)
