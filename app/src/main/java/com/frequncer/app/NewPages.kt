@@ -163,24 +163,44 @@ private fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun EditPage(soundName: String, cat: DrumType, onCat: (DrumType) -> Unit) {
-    val names = listOf("Gain", "Tune", "Drive", "Stretch", "Start", "Filter")
-    val values = remember { mutableStateOf(listOf(.62f, .5f, .2f, .5f, .05f, .75f)) }
-    var stars by remember { mutableIntStateOf(4) }
+fun EditPage(
+    soundName: String,
+    cat: DrumType,
+    onCat: (DrumType) -> Unit,
+    params: EditParams,
+    onParams: (EditParams) -> Unit,
+    stars: Int?,
+    onStars: (Int) -> Unit,
+) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(soundName, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), maxLines = 1)
-        (1..5).forEach { i ->
-            Text(if (i <= stars) "★" else "☆", fontSize = 20.sp, color = if (i <= stars) Color(0xFFFFC94A) else LocalAppColors.current.muted,
-                modifier = Modifier.clickable { stars = i }.padding(2.dp))
+        // Stars rate sounds kept in My sounds (open one with a double-tap there).
+        if (stars != null) {
+            (1..5).forEach { i ->
+                Text(if (i <= stars) "★" else "☆", fontSize = 20.sp, color = if (i <= stars) Color(0xFFFFC94A) else LocalAppColors.current.muted,
+                    modifier = Modifier.clickable { onStars(if (i == stars) 0 else i) }.padding(2.dp))
+            }
         }
     }
-    ComingNote("Play (bottom bar), Trim, Save and the flags work now. The sliders, Reverse and Normalize arrive in step 3.")
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf("Reverse", "Normalize").forEach { OutlinedButton(onClick = {}, enabled = false, modifier = Modifier.weight(1f)) { Text(it, fontSize = 11.sp, maxLines = 1) } }
+        FilterChip(selected = params.reverse, onClick = { onParams(params.copy(reverse = !params.reverse)) }, label = { Text("Reverse") }, modifier = Modifier.weight(1f))
+        FilterChip(selected = params.normalize, onClick = { onParams(params.copy(normalize = !params.normalize)) }, label = { Text("Normalize") }, modifier = Modifier.weight(1f))
+        OutlinedButton(onClick = { onParams(EditParams()) }, enabled = !params.isNeutral, modifier = Modifier.weight(1f)) { Text("Reset", fontSize = 11.sp, maxLines = 1) }
     }
-    names.forEachIndexed { i, n ->
-        LabeledSlider(n, values.value[i], { v -> values.value = values.value.toMutableList().also { it[i] = v } }, "${(values.value[i] * 100).roundToInt()}%")
+    val values = listOf(params.gain, params.tune, params.drive, params.stretch, params.start, params.filter)
+    listOf("Gain", "Tune", "Drive", "Stretch", "Start", "Filter").forEachIndexed { i, n ->
+        LabeledSlider(n, values[i], { v ->
+            onParams(when (i) {
+                0 -> params.copy(gain = v)
+                1 -> params.copy(tune = v)
+                2 -> params.copy(drive = v)
+                3 -> params.copy(stretch = v)
+                4 -> params.copy(start = v)
+                else -> params.copy(filter = v)
+            })
+        }, params.label(i))
     }
+    Text("Edits play straight away with Play. Save keeps the edited sound (between the flags).", style = MaterialTheme.typography.bodySmall, color = LocalAppColors.current.muted)
     Text("Save puts it in this folder of My sounds:", style = MaterialTheme.typography.bodySmall)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         DrumType.SHOWN.forEach { t -> FilterChip(selected = cat == t, onClick = { onCat(t) }, label = { Text(t.label, color = Color(t.color)) }) }

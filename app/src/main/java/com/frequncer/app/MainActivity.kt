@@ -157,6 +157,14 @@ class MainActivity : ComponentActivity() {
     private val taps = ArrayList<Long>()
     // Folder that Save on the Edit page puts the sound in.
     private var editCat by mutableStateOf(DrumType.OTHER)
+    // Edit page: settings, the sound they apply to, the result on screen, and the My sounds
+    // file the sound was opened from (for its stars).
+    private var editParams by mutableStateOf(EditParams())
+    private var editSource: Sound? = null
+    private var editResult: Sound? = null
+    private var editFile by mutableStateOf<java.io.File?>(null)
+    private var editStarsVersion by mutableIntStateOf(0)
+    private var editJob: Job? = null
     // Tempo / key detection switches, and the results for the sound they were found in.
     private var tempoOn by mutableStateOf(true)
     private var keyOn by mutableStateOf(true)
@@ -651,6 +659,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Renders the Edit page's settings onto the sound (a moment after the last change) and plays the result. */
+    private fun applyEdit(p: EditParams) {
+        val cur = sound ?: return
+        val base = if (editResult != null && cur === editResult) editSource ?: cur else cur
+        editSource = base
+        editParams = p
+        editJob?.cancel()
+        editJob = uiScope.launch {
+            delay(150)
+            val data = withContext(Dispatchers.Default) { Dsp.edit(base.samples, base.sampleRate, p) }
+            val result = Sound(if (p.isNeutral) base.name else "${base.name} (edited)", data, base.sampleRate)
+            val wasPlaying = samplePlaying
+            NativeAudio.stopSample()
+            NativeAudio.loadSample(result.samples, result.sampleRate)
+            NativeAudio.setSampleRange(startLoc, endLoc)
+            NativeAudio.setSampleLoop(loopOn)
+            NativeAudio.setSampleCue(-1f)
+            editResult = result
+            sound = result
+            if (wasPlaying) NativeAudio.playSample()
+        }
+    }
+
     /** Tap tempo: the average of the last taps (a pause over 2 s starts again). */
     private fun tapTempo() {
         val now = android.os.SystemClock.uptimeMillis()
@@ -842,6 +873,7 @@ class MainActivity : ComponentActivity() {
                                         samplePlaying = false
                                         useSound(Sound(it.name, it.samples, it.sampleRate))
                                         editCat = DrumType.entries.firstOrNull { t -> f.parentFile?.name == t.folder } ?: DrumType.OTHER
+                                        editFile = f
                                         page = Page.EDIT
                                     }.onFailure { status = "Could not open ${f.name}: ${it.message}" }
                                 }) { status = it }
@@ -1098,7 +1130,23 @@ class MainActivity : ComponentActivity() {
                         OutlinedButton(onClick = { saveLoop(if (page == Page.EDIT) editCat else DrumType.OTHER) }, enabled = !recording) { Text("Save") }
                     }
                 }
-                if (page == Page.EDIT) EditPage(s.name, editCat) { editCat = it }
+                if (page == Page.EDIT) {
+                    // Another sound opened: start again from neutral settings.
+                    LaunchedEffect(s) {
+                        if (s !== editResult) {
+                            editSource = null
+                            editResult = null
+                            editParams = EditParams()
+                            if (editFile?.let { f -> s.name == f.nameWithoutExtension } != true) editFile = null
+                        }
+                    }
+                    val file = editFile
+                    val stars = remember(file, editStarsVersion) { file?.let { library.stars(it) } }
+                    EditPage(s.name, editCat, { editCat = it }, editParams, { applyEdit(it) }, stars) { n ->
+                        file?.let { library.setStars(it, n) }
+                        editStarsVersion++
+                    }
+                }
                 }
                 MusicSection(s, page) {
                     moveCue(-1f)
