@@ -29,7 +29,7 @@ import androidx.compose.ui.unit.sp
  * folder in my sounds), the kit mixer under them, then Random kit and Save kit.
  */
 @Composable
-fun KitPads(dm: DrumMachine, library: SoundLibrary, onStatus: (String) -> Unit) {
+fun KitPads(dm: DrumMachine, library: SoundLibrary, onPick: (Int) -> Unit = {}, onStatus: (String) -> Unit) {
     val types = DrumType.SHOWN
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         types.chunked(3).forEach { rowTypes ->
@@ -40,7 +40,7 @@ fun KitPads(dm: DrumMachine, library: SoundLibrary, onStatus: (String) -> Unit) 
                     Box(
                         Modifier.weight(1f).height(84.dp).clip(RoundedCornerShape(14.dp))
                             .background(Color(t.color).copy(alpha = if (sound != null) 1f else .35f))
-                            .clickable { dm.hit(i) },
+                            .clickable { dm.hit(i); if (sound != null) onPick(i) },
                     ) {
                         Column(Modifier.align(Alignment.BottomStart).padding(10.dp)) {
                             Text(t.label, color = Color(0xFF16181C), fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)

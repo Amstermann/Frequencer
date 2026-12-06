@@ -165,6 +165,11 @@ class MainActivity : ComponentActivity() {
     private var editResult: Sound? = null
     private var editFile by mutableStateOf<java.io.File?>(null)
     private var editStarsVersion by mutableIntStateOf(0)
+    /** The last thing picked on Chop, Parts, Drums, Kit or Sounds: what the Edit page opens. */
+    private var editPick by mutableStateOf<EditPick?>(null)
+    /** The pick loaded in Edit now, and the song as it was before (put back when leaving Edit). */
+    private var editOpen by mutableStateOf<EditPick?>(null)
+    private var editStash: EditStash? = null
     private var editJob: Job? = null
     // FX page: its settings, the sound they apply to and the result on screen.
     private var fxState by mutableStateOf(FxState())
@@ -803,6 +808,80 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    private fun pickFile(f: java.io.File, k: KitSound) {
+        val cat = DrumType.entries.firstOrNull { t -> f.parentFile?.name == t.folder } ?: DrumType.OTHER
+        editPick = EditPick(f.nameWithoutExtension, Sound(f.nameWithoutExtension, k.samples, k.sampleRate), cat, file = f)
+    }
+
+    private fun pickPad(i: Int) {
+        val k = drumMachine.kit.getOrNull(i) ?: return
+        val t = DrumType.entries[i]
+        editPick = EditPick("${t.label} pad: ${k.name}", Sound("${t.label} pad: ${k.name}", k.samples, k.sampleRate), t, file = k.file, kitPad = i)
+    }
+
+    private fun pickChop(s: Sound, chop: Chop, index: Int) {
+        val a = (chop.start * s.samples.size).toInt().coerceIn(0, s.samples.size)
+        val b = (chop.end * s.samples.size).toInt().coerceIn(a, s.samples.size)
+        if (b - a < 16) return
+        val name = "${chop.category.label} chop ${index + 1}"
+        editPick = EditPick(name, Sound(name, s.samples.copyOfRange(a, b), s.sampleRate), chop.category, file = chop.file)
+    }
+
+    /** Entering Edit: the last pick goes in (the song is kept aside), as it was left last time. */
+    private fun openPick() {
+        val p = editPick ?: return
+        if (editOpen === p) return
+        if (editOpen != null) closePick()
+        editStash = EditStash(sound, startLoc, endLoc, chops, selectedChop, cue)
+        samplePlaying = false
+        val s = p.working ?: p.sound
+        if (p.working != null) {
+            editSource = p.source
+            editResult = p.working
+            editParams = p.params
+        }
+        editOpen = p
+        useSound(s, keepStems = true)
+        applyLocators(p.flags.first, p.flags.second)
+        editCat = p.cat
+        editFile = p.file
+        status = "Editing ${p.name}"
+    }
+
+    /** Leaving Edit: the pick keeps its edits for next time and the song comes back. */
+    private fun closePick() {
+        val p = editOpen ?: return
+        p.working = sound
+        p.source = editSource
+        p.params = editParams
+        p.flags = startLoc to endLoc
+        editOpen = null
+        editSource = null
+        editResult = null
+        editParams = EditParams()
+        val st = editStash ?: return
+        editStash = null
+        samplePlaying = false
+        NativeAudio.stopSample()
+        undo.clear(SOUND_SCOPE)
+        val song = st.sound
+        if (song != null) NativeAudio.loadSample(song.samples, song.sampleRate)
+        sound = song
+        chops = st.chops
+        selectedChop = st.selectedChop
+        applyLocators(st.start, st.end)
+        NativeAudio.setSampleLoop(loopOn)
+        moveCue(st.cue)
+    }
+
+    /** Puts the edited sound back on the kit pad it came from (undoable). */
+    private fun putBackOnPad(pad: Int) {
+        val s = sound ?: return
+        val t = DrumType.entries[pad]
+        drumMachine.edit("Edited ${t.label}") { drumMachine.setSound(pad, KitSound(s.name, s.samples, s.sampleRate)) }
+        status = "${t.label} pad now plays the edited sound"
+    }
+
     /** Tap tempo: the average of the last taps (a pause over 2 s starts again). */
     private fun tapTempo() {
         val now = android.os.SystemClock.uptimeMillis()
@@ -872,6 +951,11 @@ class MainActivity : ComponentActivity() {
         val tabsScope = rememberCoroutineScope()
         // Record, after the count-in clicks if one is chosen.
         fun beginRecording() {
+            // A new recording replaces the song, not the sound open in Edit.
+            if (editOpen != null) {
+                editPick = null
+                closePick()
+            }
             if (countInBars == 0) {
                 startRecording()
                 return
@@ -897,6 +981,8 @@ class MainActivity : ComponentActivity() {
         val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             if (granted) beginRecording() else status = "Microphone permission is needed to record"
         }
+        // Edit opens the last pick; leaving Edit puts the song back.
+        LaunchedEffect(page, editPick) { if (page == Page.EDIT && editPick != null) openPick() else closePick() }
         // Tempo effects (Tempo delay, Stutter, Gate, ...) follow the tempo.
         val fxBpm = metronomeBpm()
         LaunchedEffect(fxBpm) { NativeAudio.fxSetBpm(fxBpm) }
@@ -994,17 +1080,14 @@ class MainActivity : ComponentActivity() {
                                 Text("My sounds", style = MaterialTheme.typography.headlineSmall)
                                 MySoundsScreen(library, drumMachine, onOpen = { f ->
                                     runCatching { library.load(f) }.onSuccess {
-                                        samplePlaying = false
-                                        useSound(Sound(it.name, it.samples, it.sampleRate))
-                                        editCat = DrumType.entries.firstOrNull { t -> f.parentFile?.name == t.folder } ?: DrumType.OTHER
-                                        editFile = f
+                                        pickFile(f, it)
                                         page = Page.EDIT
                                     }.onFailure { status = "Could not open ${f.name}: ${it.message}" }
-                                }) { status = it }
+                                }, onPick = { f, k -> pickFile(f, k) }) { status = it }
                             }
                             Page.DRUMS -> {
                                 Text("Drums", style = MaterialTheme.typography.headlineSmall)
-                                DrumMachineScreen(drumMachine) { status = it }
+                                DrumMachineScreen(drumMachine, onPick = { pickPad(it) }) { status = it }
                                 sound?.let { s -> MusicSection(s, Page.DRUMS) {} }
                             }
                             else -> {}  // the other pages use Screen
@@ -1261,7 +1344,15 @@ class MainActivity : ComponentActivity() {
                             editSource = null
                             editResult = null
                             editParams = EditParams()
-                            if (editFile?.let { f -> s.name == f.nameWithoutExtension } != true) editFile = null
+                            if (editOpen == null && editFile?.let { f -> s.name == f.nameWithoutExtension } != true) editFile = null
+                        }
+                    }
+                    editOpen?.let { p ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            p.kitPad?.let { pad ->
+                                Button(onClick = { putBackOnPad(pad) }) { Text("Put on ${DrumType.entries[pad].label} pad") }
+                            }
+                            OutlinedButton(onClick = { editPick = null }) { Text("Edit the song instead") }
                         }
                     }
                     val file = editFile
@@ -1539,6 +1630,7 @@ class MainActivity : ComponentActivity() {
                     ChopColumns(s.samples, chops, selectedChop) { index ->
                         val chop = chops[index]
                         selectedChop = index
+                        pickChop(s, chop, index)
                         applyLocators(chop.start, chop.end)
                         moveCue(-1f)
                         NativeAudio.playSample()
@@ -1559,12 +1651,14 @@ class MainActivity : ComponentActivity() {
                         useSound(Sound("${p.song} - ${p.label.label}", it.samples, it.sampleRate))
                         this@MainActivity.page = Page.SOUND
                     }.onFailure { status = "Could not open the part: ${it.message}" }
+                }, onPick = { p, snd ->
+                    editPick = EditPick("${p.song} - ${p.label.label}", Sound("${p.song} - ${p.label.label}", snd.samples, snd.sampleRate), DrumType.OTHER)
                 }) { status = it }
             }
             if (page == Page.KIT) {
                 // F5: the drum machine's kit as pads, with its mixer.
                 Text("Pads", style = MaterialTheme.typography.titleSmall)
-                KitPads(drumMachine, library) { status = it }
+                KitPads(drumMachine, library, onPick = { pickPad(it) }) { status = it }
             }
 
             if (page == Page.SOUND) {

@@ -250,6 +250,21 @@ val EFFECTS = listOf(
 /** One XY pad: the effect on each axis and where the dot is (0..1; y grows downwards). */
 data class PadState(val xFx: String, val yFx: String, val x: Float = .5f, val y: Float = .5f)
 
+/**
+ * Something picked on Chop, Parts, Drums, Kit or Sounds for the Edit page: its [sound], its
+ * category, and where it came from (a file in My sounds, a kit pad). [working], [source],
+ * [params] and [flags] keep the edits when you leave Edit and come back.
+ */
+class EditPick(val name: String, val sound: Sound, val cat: DrumType, val file: java.io.File? = null, val kitPad: Int? = null) {
+    var working: Sound? = null
+    var source: Sound? = null
+    var params = EditParams()
+    var flags = 0f to 1f
+}
+
+/** The song as it was before Edit opened a pick. */
+class EditStash(val sound: Sound?, val start: Float, val end: Float, val chops: List<Chop>, val selectedChop: Int, val cue: Float)
+
 /** Everything on the FX page. */
 data class FxState(
     /** The live effects are heard (on everything played, not the metronome). */

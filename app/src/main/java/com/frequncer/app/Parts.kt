@@ -134,7 +134,7 @@ class PartsLibrary(context: Context) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PartsScreen(lib: PartsLibrary, onOpen: (SavedPart) -> Unit, onStatus: (String) -> Unit) {
+fun PartsScreen(lib: PartsLibrary, onOpen: (SavedPart) -> Unit, onPick: (SavedPart, Sound) -> Unit = { _, _ -> }, onStatus: (String) -> Unit) {
     var version by remember { mutableIntStateOf(0) }
     val parts = remember(version) { lib.all() }
     var labelFilter by remember { mutableStateOf<PartLabel?>(null) }
@@ -172,7 +172,7 @@ fun PartsScreen(lib: PartsLibrary, onOpen: (SavedPart) -> Unit, onStatus: (Strin
                         selected = p.id
                         confirmDelete = false
                         runCatching { AudioDecoder.decodeFile(p.file) }
-                            .onSuccess { preview(it.samples, it.sampleRate) }
+                            .onSuccess { preview(it.samples, it.sampleRate); onPick(p, it) }
                             .onFailure { onStatus("Could not play: ${it.message}") }
                     }
                     .padding(10.dp),

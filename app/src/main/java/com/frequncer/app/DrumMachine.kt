@@ -309,7 +309,7 @@ class GrooveFeel(val source: String, val offsetsMs: FloatArray, val velocities: 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DrumMachineScreen(dm: DrumMachine, onStatus: (String) -> Unit) {
+fun DrumMachineScreen(dm: DrumMachine, onPick: (Int) -> Unit = {}, onStatus: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var step by remember { mutableIntStateOf(-1) }
     var bars by remember { mutableIntStateOf(1) }
@@ -346,7 +346,7 @@ fun DrumMachineScreen(dm: DrumMachine, onStatus: (String) -> Unit) {
                         .size(width = 64.dp, height = 56.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (sound != null) Color(type.color).copy(alpha = 0.45f) else Color(0xFF2A2D33))
-                        .pointerInput(sound) { detectTapGestures(onPress = { if (sound != null) dm.hit(i) }) },
+                        .pointerInput(sound) { detectTapGestures(onPress = { if (sound != null) { dm.hit(i); onPick(i) } }) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {

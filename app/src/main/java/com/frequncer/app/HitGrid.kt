@@ -202,7 +202,13 @@ fun HitGrid(
 /** My sounds: one section per drum folder. Tap to hear and select; use it in the kit, or delete it. */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-fun MySoundsScreen(library: SoundLibrary, dm: DrumMachine, onOpen: (File) -> Unit = {}, onStatus: (String) -> Unit) {
+fun MySoundsScreen(
+    library: SoundLibrary,
+    dm: DrumMachine,
+    onOpen: (File) -> Unit = {},
+    onPick: (File, KitSound) -> Unit = { _, _ -> },
+    onStatus: (String) -> Unit,
+) {
     var version by remember { mutableIntStateOf(0) }  // bump to re-read the folders
     var selected by remember { mutableStateOf<File?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -257,7 +263,7 @@ fun MySoundsScreen(library: SoundLibrary, dm: DrumMachine, onOpen: (File) -> Uni
                                     onClick = {
                                         selected = f
                                         confirmDelete = false
-                                        runCatching { library.load(f) }.onSuccess { preview(it.samples, it.sampleRate) }
+                                        runCatching { library.load(f) }.onSuccess { preview(it.samples, it.sampleRate); onPick(f, it) }
                                             .onFailure { onStatus("Could not play ${f.name}: ${it.message}") }
                                     },
                                     onDoubleClick = { onOpen(f) },
