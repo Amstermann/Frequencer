@@ -140,11 +140,11 @@ private fun SmallToggle(text: String, on: Boolean, onColour: Color, onClick: () 
 
 /** F3 / K8: a channel per stem with a fader, mute (M) and solo (S). */
 @Composable
-fun StemMixer(names: List<String>, channels: List<MixChannel>, onChange: (Int, MixChannel) -> Unit) {
+fun StemMixer(names: List<String>, channels: List<MixChannel>, colours: List<Color>? = null, onChange: (Int, MixChannel) -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         names.forEachIndexed { i, name ->
             val ch = channels.getOrElse(i) { MixChannel() }
-            val colour = stemColour(name)
+            val colour = colours?.getOrNull(i) ?: stemColour(name)
             Column(
                 Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(vertical = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,

@@ -140,8 +140,33 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
 
     fun setSound(i: Int, sound: KitSound?) {
         kit = kit.toMutableList().also { it[i] = sound }
-        NativeAudio.loadPad(i, sound?.samples ?: FloatArray(0), sound?.sampleRate ?: 44100)
+        loadPad(i)
     }
+
+    /** Kit mixer: level, mute and solo per drum (solo wins). Applies to the pads, the pattern and the export. */
+    var channels by mutableStateOf(List(types.size) { MixChannel() })
+        private set
+
+    fun setChannel(i: Int, ch: MixChannel) {
+        channels = channels.toMutableList().also { it[i] = ch }
+        // Solo affects every pad, so all are reloaded (drum hits are short).
+        types.indices.forEach { loadPad(it) }
+    }
+
+    private fun gain(i: Int): Float {
+        val ch = channels[i]
+        val audible = if (channels.any { it.solo }) ch.solo else !ch.mute
+        return if (audible) ch.level else 0f
+    }
+
+    /** The drum's sound at its mixer level. */
+    private fun mixed(i: Int): FloatArray {
+        val src = kit[i]?.samples ?: return FloatArray(0)
+        val g = gain(i)
+        return if (g == 1f) src else FloatArray(src.size) { (src[it] * g).coerceIn(-1f, 1f) }
+    }
+
+    private fun loadPad(i: Int) = NativeAudio.loadPad(i, mixed(i), kit[i]?.sampleRate ?: 44100)
 
     fun hit(i: Int) = NativeAudio.triggerPad(i)
 
@@ -217,7 +242,7 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
     }
 
     fun exportAudio(bars: Int): String {
-        val sounds = Array(types.size) { kit[it]?.samples ?: FloatArray(0) }
+        val sounds = Array(types.size) { mixed(it) }
         val rates = IntArray(types.size) { kit[it]?.sampleRate ?: 44100 }
         val loop = NativeAudio.renderDrumLoop(sounds, rates, rows.toIntArray(), bars, bpm, 44100)
         val bytes = NativeAudio.encodeWav(loop, 44100)

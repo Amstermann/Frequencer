@@ -989,7 +989,7 @@ class MainActivity : ComponentActivity() {
             }
 
             if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
-            if (sound == null && page != Page.SOUND) {
+            if (sound == null && page != Page.SOUND && page != Page.KIT) {
                 Text("Load or record a sound on the Sound page first.", color = LocalAppColors.current.muted)
             }
 
@@ -1344,6 +1344,12 @@ class MainActivity : ComponentActivity() {
                     OutlinedButton(onClick = { setLocators("Reset flags", 0f, 1f) }) { Text("Reset locators") }
                 }
                 }
+            }
+
+            if (page == Page.KIT) {
+                // F5: the drum machine's kit as pads, with its mixer.
+                Text("Pads", style = MaterialTheme.typography.titleSmall)
+                KitPads(drumMachine, library) { status = it }
             }
 
             if (page == Page.SOUND) {
