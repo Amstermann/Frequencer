@@ -310,6 +310,10 @@ fun HomePage(home: HomeBeats, dm: DrumMachine, onStatus: (String) -> Unit) {
         ) { Text(if (home.arrowsTempo) "Tempo" else "Nudge", color = cs.onPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
         NudgeArrow("▶", home.arrowsTempo, bend = 1.06f, onTempo = { home.stepBpm(.5f) }, modifier = Modifier.weight(1f))
     }
+    // Tap tempo: tap along with the music, the Tempo dial follows.
+    OutlinedButton(onClick = { home.tap(android.os.SystemClock.uptimeMillis()) }, modifier = Modifier.fillMaxWidth()) {
+        Text(if (home.tapCount >= 2) "Tap tempo  ${home.bpmLabel} BPM" else "Tap tempo")
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Use my sounds", modifier = Modifier.weight(1f))
         Switch(checked = home.mySounds, onCheckedChange = {

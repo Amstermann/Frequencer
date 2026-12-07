@@ -83,6 +83,26 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
         tempo = ((bpm + d).coerceIn(70f, 180f) - 70f) / 110f
     }
 
+    private val taps = ArrayList<Long>()
+    /** Taps so far in this run of taps (0 after a pause), for the button label. */
+    var tapCount by mutableStateOf(0)
+        private set
+
+    /**
+     * Tap tempo: [now] in ms. The average of the last 8 taps sets the tempo (half BPM steps,
+     * 70..180). A pause over 2 s starts a new run of taps.
+     */
+    fun tap(now: Long) {
+        if (taps.isNotEmpty() && now - taps.last() > 2000) taps.clear()
+        taps.add(now)
+        while (taps.size > 8) taps.removeAt(0)
+        tapCount = taps.size
+        if (taps.size >= 2 && taps.last() > taps.first()) {
+            val b = 60000f * (taps.size - 1) / (taps.last() - taps.first())
+            tempo = ((Math.round(b * 2) / 2f).coerceIn(70f, 180f) - 70f) / 110f
+        }
+    }
+
     fun pickMood(i: Int) {
         mood = i
         tempo = ((moods[i].bpm - 70) / 110f).coerceIn(0f, 1f)
