@@ -615,19 +615,6 @@ fun DrumMachineScreen(dm: DrumMachine, onPick: (Int) -> Unit = {}, onFull: () ->
 
         // F6: 8 patterns, A to H. Tap one to play and edit it; "Copy to next" starts a variation.
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            // Maximize: the full sequencer (rate, length, direction, swing per drum; velocity,
-            // chance, roll, nudge, pitch, decay per step) with the phone held sideways.
-            Box(
-                Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(LocalAppColors.current.surface2)
-                    .clickable(onClickLabel = "Full screen sequencer") { onFull() },
-                contentAlignment = Alignment.Center,
-            ) {
-                androidx.compose.material3.Icon(
-                    Icons.of("M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"),
-                    contentDescription = "Full screen sequencer",
-                    modifier = Modifier.size(18.dp),
-                )
-            }
             "ABCDEFGH".forEachIndexed { k, letter ->
                 val on = dm.patternIndex == k
                 Box(
@@ -648,7 +635,22 @@ fun DrumMachineScreen(dm: DrumMachine, onPick: (Int) -> Unit = {}, onFull: () ->
         }
 
         // Pattern: one row per drum, 16 steps; beats shaded in fours, the playing step lit.
-        Text("Pattern ${"ABCDEFGH"[dm.patternIndex]}", style = MaterialTheme.typography.titleSmall)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Maximize: the full sequencer (rate, length, direction, swing per drum; velocity,
+                // chance, roll, nudge, pitch, decay per step) with the phone held sideways.
+                Box(
+                    Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).background(LocalAppColors.current.surface2)
+                        .clickable(onClickLabel = "Full screen sequencer") { onFull() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    androidx.compose.material3.Icon(
+                        Icons.of("M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"),
+                        contentDescription = "Full screen sequencer",
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            Text("Pattern ${"ABCDEFGH"[dm.patternIndex]}", style = MaterialTheme.typography.titleSmall)
+        }
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             dm.types.forEachIndexed { row, type ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
