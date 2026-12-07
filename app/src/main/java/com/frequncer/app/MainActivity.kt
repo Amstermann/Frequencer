@@ -1094,10 +1094,6 @@ class MainActivity : ComponentActivity() {
             SideRail(
                 page = page,
                 onPage = { page = it },
-                undoLabel = undo.undoLabel,
-                redoLabel = undo.redoLabel,
-                onUndo = { undo.undo()?.let { status = "Undid: $it" } },
-                onRedo = { undo.redo()?.let { status = "Redid: $it" } },
             )
             }
             if (!railShown) {
@@ -1226,6 +1222,10 @@ class MainActivity : ComponentActivity() {
                             else -> askMic.launch(Manifest.permission.RECORD_AUDIO)
                         }
                     },
+                    undoLabel = undo.undoLabel,
+                    redoLabel = undo.redoLabel,
+                    onUndo = { undo.undo()?.let { status = "Undid: $it" } },
+                    onRedo = { undo.redo()?.let { status = "Redid: $it" } },
                     onMetronome = { toggleMetronome() },
                     onLoop = {
                         loopOn = !loopOn

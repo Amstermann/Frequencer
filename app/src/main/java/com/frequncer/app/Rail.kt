@@ -111,10 +111,6 @@ enum class Page(val label: String, val icon: String) {
 fun SideRail(
     page: Page,
     onPage: (Page) -> Unit,
-    undoLabel: String?,
-    redoLabel: String?,
-    onUndo: () -> Unit,
-    onRedo: () -> Unit,
 ) {
     val app = LocalAppColors.current
     val cs = MaterialTheme.colorScheme
@@ -144,10 +140,6 @@ fun SideRail(
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        RailButton(Icons.UNDO, if (undoLabel != null) "Undo: $undoLabel" else "Undo", undoLabel != null, onUndo)
-        Spacer(Modifier.height(4.dp))
-        RailButton(Icons.REDO, if (redoLabel != null) "Redo: $redoLabel" else "Redo", redoLabel != null, onRedo)
     }
 }
 
@@ -205,20 +197,19 @@ private fun BarButton(icon: String, label: String, on: Boolean, enabled: Boolean
     }
     Column(
         Modifier
-            .width(56.dp)
+            .width(48.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (on) app.railOn else Color.Transparent)
             .clickable(enabled = enabled, role = Role.Button, onClickLabel = label) { onClick() }
-            .padding(vertical = 4.dp),
+            .padding(vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(Icons.of(icon), contentDescription = null, tint = colour, modifier = Modifier.size(20.dp))
-        Text(label, color = colour, fontSize = 10.sp, maxLines = 1)
+        Icon(Icons.of(icon), contentDescription = label, tint = colour, modifier = Modifier.size(24.dp))
     }
 }
 
 /**
- * Bottom bar on every page: play / pause, stop, record, metronome and loop. While Loop is on,
+ * Bottom bar on every page, icons only: undo, play / pause, stop, record, loop, metronome, redo. While Loop is on,
  * a second row offers Save loop (to My sounds) and Trim (cut the sound to the loop).
  */
 @Composable
@@ -236,6 +227,10 @@ fun TransportBar(
     onLoop: () -> Unit,
     onSaveLoop: () -> Unit,
     onTrim: () -> Unit,
+    undoLabel: String?,
+    redoLabel: String?,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
 ) {
     val app = LocalAppColors.current
     Column(Modifier.fillMaxWidth().background(app.rail).padding(horizontal = 4.dp, vertical = 4.dp)) {
@@ -259,11 +254,13 @@ fun TransportBar(
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            BarButton(Icons.UNDO, if (undoLabel != null) "Undo: $undoLabel" else "Undo", false, undoLabel != null, onUndo)
             BarButton(if (playing) Icons.PAUSE else Icons.PLAY, if (playing) "Pause" else "Play", playing, !recording, onPlayPause)
             BarButton(Icons.STOP, "Stop", false, true, onStop)
-            BarButton(Icons.REC, if (recording) "Stop rec" else "Rec", recording, true, onRecord, tint = Color(0xFFE5534B))
-            BarButton(Icons.METRO, if (metronomeOn) "%.0f".format(metronomeBpm) else "Click", metronomeOn, true, onMetronome)
+            BarButton(Icons.REC, if (recording) "Stop recording" else "Record", recording, true, onRecord, tint = Color(0xFFE5534B))
             BarButton(Icons.LOOP, "Loop", loopOn, hasSound, onLoop)
+            BarButton(Icons.METRO, if (metronomeOn) "Metronome %.0f BPM".format(metronomeBpm) else "Metronome", metronomeOn, true, onMetronome)
+            BarButton(Icons.REDO, if (redoLabel != null) "Redo: $redoLabel" else "Redo", false, redoLabel != null, onRedo)
         }
     }
 }
