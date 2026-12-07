@@ -52,6 +52,8 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
     var energy by mutableFloatStateOf(.6f)
     var tempo by mutableFloatStateOf((80 - 70) / 110f)   // dial 0..1 = 70..180 BPM
     var mySounds by mutableStateOf(true)
+    /** Built-in drums: true = only the chosen kit's sounds, false = any sound from all kits. */
+    var kitOnly by mutableStateOf(true)
     var kit by mutableIntStateOf(0)
     var groove by mutableIntStateOf(1)
     var fx by mutableIntStateOf(1)
@@ -124,12 +126,17 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
         val shaped = HitsLayer.apply(steps, hits, r)
         val masks = DrumType.entries.map { t -> shaped.getValue(t).fold(0) { acc, s -> acc or (1 shl s) } }
 
-        // Kit: my sounds when asked and there are some, else drum sounds made here.
+        // Kit: my sounds when asked and there are some; else the built-in drums, of this kit
+        // only or picked at random from all kits; else drum sounds made here. Built-in drums
+        // already have their kit's character, so only the FX reel goes on them.
         val sounds = DrumType.entries.map { t ->
-            val files = if (mySounds) library.sounds(t) else emptyList()
-            val base = if (files.isNotEmpty()) runCatching { library.load(files.random(r)) }.getOrNull() else null
-            base ?: KitSound("${kits[kit]} ${t.label}", synth(t, kit, r), RATE)
-        }.map { s -> KitSound(s.name, flavour(s.samples, s.sampleRate), s.sampleRate, s.file) }
+            val mine = if (mySounds) library.sounds(t) else emptyList()
+            val own = if (mine.isNotEmpty()) runCatching { library.load(mine.random(r)) }.getOrNull() else null
+            if (own != null) return@map own to true
+            val built = if (kitOnly) library.builtin(kits[kit], t) else kits.flatMap { library.builtin(it, t) }
+            val b = if (built.isNotEmpty()) runCatching { library.load(built.random(r)) }.getOrNull() else null
+            if (b != null) b to false else KitSound("${kits[kit]} ${t.label}", synth(t, kit, r), RATE) to true
+        }.map { (s, kitToo) -> KitSound(s.name, flavour(s.samples, s.sampleRate, kitToo), s.sampleRate, s.file) }
 
         // Groove: timing per 16th (ms, late +, early -) and loudness per drum and step.
         val g = grooves[groove]
@@ -165,8 +172,8 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
     }
 
     /** The kit reel's flavour and the FX reel on one drum sound. */
-    private fun flavour(x: FloatArray, rate: Int): FloatArray {
-        var y = kitFlavour(x, rate, kits[kit])
+    private fun flavour(x: FloatArray, rate: Int, kitToo: Boolean = true): FloatArray {
+        var y = if (kitToo) kitFlavour(x, rate, kits[kit]) else x
         y = when (fxs[fx]) {
             "Tape" -> Dsp.drive(Fx.apply("Timbre", y, rate, .4f), .1f)
             "Room" -> Fx.apply("Reverb", y.copyOf(y.size + rate / 3), rate, .3f)

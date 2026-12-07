@@ -314,6 +314,12 @@ fun HomePage(home: HomeBeats, dm: DrumMachine, onStatus: (String) -> Unit) {
             if (home.made) onStatus(home.make())
         })
     }
+    // Built-in drums: picked at random from all kits, or only from the chosen kit.
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+        ModeLabel("All sounds", lit = !home.kitOnly) { home.kitOnly = false; if (home.made) onStatus(home.make()) }
+        Switch(checked = home.kitOnly, onCheckedChange = { home.kitOnly = it; if (home.made) onStatus(home.make()) })
+        ModeLabel("Kit's sounds only", lit = home.kitOnly) { home.kitOnly = true; if (home.made) onStatus(home.make()) }
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         OutlinedButton(onClick = { onStatus(home.again()) }, enabled = home.made, modifier = Modifier.weight(1f)) { Text("Again") }
         Button(onClick = {
