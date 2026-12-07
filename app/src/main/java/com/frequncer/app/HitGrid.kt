@@ -199,10 +199,132 @@ fun HitGrid(
     }
 }
 
+/** Sounds page: User (your own sounds) or Drums (the kits that come with the app). */
+@Composable
+fun MySoundsScreen(
+    library: SoundLibrary,
+    dm: DrumMachine,
+    onOpen: (File) -> Unit = {},
+    onPick: (File, KitSound) -> Unit = { _, _ -> },
+    onStatus: (String) -> Unit,
+) {
+    var section by remember { mutableIntStateOf(0) }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("User", "Drums").forEachIndexed { i, name ->
+                FilterChip(selected = section == i, onClick = { section = i },
+                    label = { Text(name, fontWeight = FontWeight.Bold) }, modifier = Modifier.weight(1f))
+            }
+        }
+        if (section == 0) UserSounds(library, dm, onOpen, onPick, onStatus)
+        else BuiltinDrums(library, dm, onOpen, onPick, onStatus)
+    }
+}
+
+/**
+ * The drums that come with the app: pick a kit, then 6 of each drum in columns. Tap to hear and
+ * select (Edit opens it), double-tap to edit; use it in the kit, copy it to your sounds, or delete it.
+ */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@Composable
+private fun BuiltinDrums(
+    library: SoundLibrary,
+    dm: DrumMachine,
+    onOpen: (File) -> Unit,
+    onPick: (File, KitSound) -> Unit,
+    onStatus: (String) -> Unit,
+) {
+    var kit by remember { mutableIntStateOf(0) }
+    var selected by remember { mutableStateOf<File?>(null) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val version = library.builtinVersion
+    val progress = library.builtinProgress
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            BuiltinKits.KITS.forEachIndexed { i, name ->
+                FilterChip(selected = kit == i, onClick = { kit = i; selected = null }, label = { Text(name) })
+            }
+        }
+        if (progress >= 0f) Text("Making the drum kits... ${(progress * 100).toInt()}%", style = MaterialTheme.typography.bodySmall)
+        Text("Tap to hear. Double-tap to edit.", style = MaterialTheme.typography.bodySmall)
+        val kitName = BuiltinKits.KITS[kit]
+        val folders = remember(version, kit, progress >= 0f) { DrumType.SHOWN.associateWith { library.builtin(kitName, it) } }
+        Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            DrumType.SHOWN.forEach { t ->
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(3.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color(t.color)))
+                    Text(t.label, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                    folders[t].orEmpty().forEach { f ->
+                        val isSel = f == selected
+                        Box(
+                            Modifier.fillMaxWidth().height(30.dp).clip(RoundedCornerShape(6.dp))
+                                .background(Color(t.color).copy(alpha = if (isSel) 1f else 0.5f))
+                                .then(if (isSel) Modifier.border(2.dp, Color.White, RoundedCornerShape(6.dp)) else Modifier)
+                                .combinedClickable(
+                                    onClick = {
+                                        selected = f
+                                        confirmDelete = false
+                                        runCatching { library.load(f) }.onSuccess { preview(it.samples, it.sampleRate); onPick(f, it) }
+                                            .onFailure { onStatus("Could not play ${f.name}: ${it.message}") }
+                                    },
+                                    onDoubleClick = { onOpen(f) },
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) { Text(f.nameWithoutExtension.substringAfterLast(' '), fontSize = 11.sp, color = Color.White, fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+        }
+        val sel = selected
+        val selType = DrumType.SHOWN.firstOrNull { sel != null && sel.parentFile?.name == it.folder }
+        if (sel != null && selType != null && sel.exists()) {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(sel.nameWithoutExtension, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = {
+                        runCatching { library.load(sel) }.onSuccess { preview(it.samples, it.sampleRate) }
+                    }, modifier = Modifier.weight(1f)) { Text("Play") }
+                    Button(onClick = { onOpen(sel) }, modifier = Modifier.weight(1f)) { Text("Edit") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(onClick = {
+                        runCatching { library.load(sel) }.onSuccess {
+                            dm.edit("${selType.label} sound") { dm.setSound(selType.ordinal, it) }
+                            onStatus("${sel.nameWithoutExtension} is the ${selType.label} in the drum machine")
+                        }.onFailure { onStatus("Could not load ${sel.name}: ${it.message}") }
+                    }, modifier = Modifier.weight(1f)) { Text("Use in kit") }
+                    OutlinedButton(onClick = {
+                        runCatching { library.copyToMine(sel, selType) }
+                            .onSuccess { onStatus("Copied to your sounds as ${it.nameWithoutExtension}") }
+                            .onFailure { onStatus("Could not copy: ${it.message}") }
+                    }, modifier = Modifier.weight(1f)) { Text("To my sounds") }
+                }
+                OutlinedButton(onClick = {
+                    if (!confirmDelete) {
+                        confirmDelete = true
+                    } else {
+                        library.deleteBuiltin(sel)
+                        onStatus("Deleted ${sel.nameWithoutExtension}")
+                        selected = null
+                        confirmDelete = false
+                    }
+                }, modifier = Modifier.fillMaxWidth()) { Text(if (confirmDelete) "Tap again to delete for good" else "Delete") }
+            }
+        }
+    }
+}
+
 /** My sounds: one section per drum folder. Tap to hear and select; use it in the kit, or delete it. */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-fun MySoundsScreen(
+private fun UserSounds(
     library: SoundLibrary,
     dm: DrumMachine,
     onOpen: (File) -> Unit = {},
@@ -329,7 +451,7 @@ fun MySoundsScreen(
                             confirmDelete = false
                             version++
                         }
-                    }, modifier = Modifier.weight(1f)) { Text(if (confirmDelete) "Tap again" else "Delete") }
+                    }, modifier = Modifier.weight(1f)) { Text(if (confirmDelete) "Tap again to delete" else "Delete") }
                 }
                 Text("Move to:", style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

@@ -5,6 +5,8 @@ import android.content.Context
 import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.provider.MediaStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -96,6 +98,65 @@ class SoundLibrary(private val context: Context) {
     fun delete(file: File): Boolean {
         setStars(file, 0)
         return file.delete()
+    }
+
+    // ---- Built-in drums (Drums section of Sounds) ----
+
+    private val builtinRoot = File(root, "Kits")
+    private val builtinPrefs = context.getSharedPreferences("builtin", Context.MODE_PRIVATE)
+    /** Goes up when the built-in drums are ready or one is deleted (the page reads it). */
+    var builtinVersion by androidx.compose.runtime.mutableIntStateOf(0)
+    /** 0..1 while the built-in drums are being made, else -1. */
+    var builtinProgress by androidx.compose.runtime.mutableFloatStateOf(-1f)
+
+    fun builtinFolder(kit: String, t: DrumType) = File(File(builtinRoot, kit), t.folder)
+
+    fun builtin(kit: String, t: DrumType): List<File> =
+        builtinFolder(kit, t).listFiles { f -> f.extension.equals("wav", true) }.orEmpty().sortedBy { it.name }
+
+    fun isBuiltin(file: File): Boolean = file.absolutePath.startsWith(builtinRoot.absolutePath + File.separator)
+
+    /** Makes the built-in drums that are not there yet (once per [BuiltinKits.VERSION]); skips deleted ones. */
+    fun makeBuiltins() {
+        if (builtinPrefs.getInt("made", 0) >= BuiltinKits.VERSION) return
+        val deleted = builtinPrefs.getStringSet("deleted", emptySet()).orEmpty()
+        val total = BuiltinKits.KITS.size * DrumType.entries.size * BuiltinKits.PER_TYPE
+        var done = 0
+        builtinProgress = 0f
+        try {
+            BuiltinKits.KITS.forEachIndexed { k, kit ->
+                for (t in DrumType.entries) {
+                    val dir = builtinFolder(kit, t).apply { mkdirs() }
+                    for (v in 0 until BuiltinKits.PER_TYPE) {
+                        val f = File(dir, "$kit ${t.label} ${v + 1}.wav")
+                        if (!f.exists() && "$kit/${t.folder}/${f.name}" !in deleted) {
+                            f.writeBytes(NativeAudio.encodeWav(BuiltinKits.sound(k, t, v), BuiltinKits.RATE))
+                        }
+                        done++
+                        builtinProgress = done.toFloat() / total
+                    }
+                }
+            }
+            builtinPrefs.edit().putInt("made", BuiltinKits.VERSION).apply()
+        } finally {
+            builtinProgress = -1f
+            builtinVersion++
+        }
+    }
+
+    /** Deletes a built-in drum for good (it is not made again). */
+    fun deleteBuiltin(file: File): Boolean {
+        val key = "${file.parentFile?.parentFile?.name}/${file.parentFile?.name}/${file.name}"
+        val deleted = builtinPrefs.getStringSet("deleted", emptySet()).orEmpty() + key
+        builtinPrefs.edit().putStringSet("deleted", deleted).apply()
+        setStars(file, 0)
+        return file.delete().also { builtinVersion++ }
+    }
+
+    /** Copies a built-in drum into my sounds (its drum's folder). */
+    fun copyToMine(file: File, t: DrumType): File {
+        val s = load(file)
+        return save(t, s.samples, s.sampleRate)
     }
 
     /**

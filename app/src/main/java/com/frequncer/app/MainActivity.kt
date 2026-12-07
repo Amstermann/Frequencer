@@ -254,6 +254,8 @@ class MainActivity : ComponentActivity() {
         themePrefs = ThemePrefs(this)
         backgroundPlay = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("backgroundPlay", false)
         clickVolume = getSharedPreferences("settings", MODE_PRIVATE).getFloat("clickVolume", .5f)
+        // The drums that come with the app: made once, in the background.
+        uiScope.launch(Dispatchers.Default) { runCatching { library.makeBuiltins() } }
         getSharedPreferences("settings", MODE_PRIVATE).let { p ->
             p.getStringSet("nameParts", null)?.let { nameParts = it.toSet() }
             exportFolder = p.getString("exportFolder", null)?.let { Uri.parse(it) }

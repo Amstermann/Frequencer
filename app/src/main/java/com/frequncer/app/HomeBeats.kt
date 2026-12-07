@@ -44,7 +44,7 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
         Mood("Trance", 0xFF5ED3F0, 138, mapOf(DrumType.KICK to listOf(0, 4, 8, 12), DrumType.SNARE to listOf(4, 12),
             DrumType.HIHAT to listOf(2, 6, 10, 14), DrumType.OTHER to listOf(4, 12), DrumType.CRASH to listOf(0))),
     )
-    val kits = listOf("Dusty", "Punchy", "Soft", "Crunchy", "808", "Vinyl", "Metal", "Airy")
+    val kits = KIT_NAMES
     val grooves = listOf("Straight", "Swing", "Shuffle", "Half-time", "Laid back", "Push", "Drunk", "Bounce")
     val fxs = listOf("Clean", "Tape", "Room", "Crush", "Muffled", "Echo", "Flanger", "Radio")
 
@@ -166,20 +166,7 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
 
     /** The kit reel's flavour and the FX reel on one drum sound. */
     private fun flavour(x: FloatArray, rate: Int): FloatArray {
-        var y = when (kits[kit]) {
-            "Dusty" -> Fx.apply("Crush", Dsp.biquad(x, rate, 6000f, lowPass = true), rate, .15f)
-            "Punchy" -> Dsp.drive(x, .25f)
-            "Soft" -> Dsp.biquad(x, rate, 9000f, lowPass = true).also { for (i in it.indices) it[i] *= .7f }
-            "808" -> Dsp.drive(Dsp.resample(x, .82f), .15f)   // lower and longer
-            "Vinyl" -> Dsp.biquad(x, rate, 7000f, lowPass = true).also { v ->
-                // A little crackle: rare soft clicks.
-                val c = Random(v.size)
-                for (i in v.indices) if (c.nextFloat() < .0015f) v[i] += (c.nextFloat() - .5f) * .25f
-            }
-            "Metal" -> Fx.apply("Comb filter", x, rate, .45f)
-            "Airy" -> Fx.apply("Timbre", Dsp.biquad(x, rate, 150f, lowPass = false), rate, .75f).also { for (i in it.indices) it[i] *= .8f }
-            else -> Fx.apply("Crush", x, rate, .45f)   // Crunchy
-        }
+        var y = kitFlavour(x, rate, kits[kit])
         y = when (fxs[fx]) {
             "Tape" -> Dsp.drive(Fx.apply("Timbre", y, rate, .4f), .1f)
             "Room" -> Fx.apply("Reverb", y.copyOf(y.size + rate / 3), rate, .3f)
@@ -196,6 +183,24 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
 
     companion object {
         const val RATE = 44100
+        val KIT_NAMES = listOf("Dusty", "Punchy", "Soft", "Crunchy", "808", "Vinyl", "Metal", "Airy")
+
+        /** The kit reel's character on one drum sound. */
+        fun kitFlavour(x: FloatArray, rate: Int, kit: String): FloatArray = when (kit) {
+            "Dusty" -> Fx.apply("Crush", Dsp.biquad(x, rate, 6000f, lowPass = true), rate, .15f)
+            "Punchy" -> Dsp.drive(x, .25f)
+            "Soft" -> Dsp.biquad(x, rate, 9000f, lowPass = true).also { for (i in it.indices) it[i] *= .7f }
+            "808" -> Dsp.drive(Dsp.resample(x, .82f), .15f)   // lower and longer
+            "Vinyl" -> Dsp.biquad(x, rate, 7000f, lowPass = true).also { v ->
+                // A little crackle: rare soft clicks.
+                val c = Random(v.size)
+                for (i in v.indices) if (c.nextFloat() < .0015f) v[i] += (c.nextFloat() - .5f) * .25f
+            }
+            "Metal" -> Fx.apply("Comb filter", x, rate, .45f)
+            "Airy" -> Fx.apply("Timbre", Dsp.biquad(x, rate, 150f, lowPass = false), rate, .75f).also { for (i in it.indices) it[i] *= .8f }
+            else -> Fx.apply("Crush", x, rate, .45f)   // Crunchy
+        }
+
 
         /** Drum sounds made from sine sweeps and noise, so Home works with an empty My sounds. */
         fun synth(t: DrumType, kit: Int, r: Random): FloatArray {
