@@ -112,7 +112,8 @@ class SoundLibrary(private val context: Context) {
     fun builtinFolder(kit: String, t: DrumType) = File(File(builtinRoot, kit), t.folder)
 
     fun builtin(kit: String, t: DrumType): List<File> =
-        builtinFolder(kit, t).listFiles { f -> f.extension.equals("wav", true) }.orEmpty().sortedBy { it.name }
+        builtinFolder(kit, t).listFiles { f -> f.extension.equals("wav", true) }.orEmpty()
+            .sortedBy { it.nameWithoutExtension.substringAfterLast(' ').toIntOrNull() ?: 0 }
 
     fun isBuiltin(file: File): Boolean = file.absolutePath.startsWith(builtinRoot.absolutePath + File.separator)
 

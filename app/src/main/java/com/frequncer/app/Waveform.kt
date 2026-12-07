@@ -79,7 +79,7 @@ class PeakSummary(val samples: FloatArray) {
 enum class Locator { START, END }
 
 /**
- * An ADSR drawn on the wave between the flags, with 3 dots to drag: the attack peak (x only),
+ * An ADSR drawn on the wave between the flags, with 3 dots to drag: the attack peak (time and level),
  * the end of the decay (x and sustain level) and the start of the release (x and sustain level).
  * Times are shares of the flag region; [onDrag] gets the new values, [onDragEnd] when let go.
  */
@@ -88,13 +88,14 @@ class WaveEnvelope(
     val decay: Float,
     val sustain: Float,
     val release: Float,
+    val peak: Float,
     val color: Color,
-    val onDrag: (attack: Float, decay: Float, sustain: Float, release: Float) -> Unit,
+    val onDrag: (attack: Float, decay: Float, sustain: Float, release: Float, peak: Float) -> Unit,
     val onDragEnd: () -> Unit,
 ) {
     /** The dots as (share of the region, level 0..1). */
     fun dots(): List<Offset> = listOf(
-        Offset(attack, 1f),
+        Offset(attack, peak),
         Offset(attack + decay, sustain),
         Offset(1f - release, sustain),
     )
@@ -109,15 +110,15 @@ class WaveEnvelope(
             // Attack pushes the decay end along but no further than the release start.
             0 -> {
                 val a = min(xs, releaseStart)
-                onDrag(a, max(decayEnd, a) - a, sustain, release)
+                onDrag(a, max(decayEnd, a) - a, sustain, release, lv)
             }
             1 -> {
                 val e = xs.coerceIn(attack, releaseStart)
-                onDrag(attack, e - attack, lv, release)
+                onDrag(attack, e - attack, lv, release, peak)
             }
             else -> {
                 val r = xs.coerceIn(decayEnd, 1f)
-                onDrag(attack, decay, lv, 1f - r)
+                onDrag(attack, decay, lv, 1f - r, peak)
             }
         }
     }
@@ -346,7 +347,7 @@ fun WaveformEditor(
             val span = h - 2 * pad
             fun at(d: Offset) = Offset(xOf(start + d.x * (end - start)), top + (1f - d.y) * span)
             val dots = e.dots().map(::at)
-            val p0 = if (e.attack > 0f) at(Offset(0f, 0f)) else at(Offset(0f, 1f))
+            val p0 = if (e.attack > 0f) at(Offset(0f, 0f)) else at(Offset(0f, e.peak))
             val p1 = if (e.release > 0f) at(Offset(1f, 0f)) else at(Offset(1f, e.sustain))
             val line = listOf(p0) + dots + p1
             val path = androidx.compose.ui.graphics.Path().apply {

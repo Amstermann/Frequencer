@@ -301,10 +301,13 @@ fun HomePage(home: HomeBeats, dm: DrumMachine, onStatus: (String) -> Unit) {
     // with other music) or Tempo (0.5 BPM a tap).
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         NudgeArrow("◀", home.arrowsTempo, bend = .94f, onTempo = { home.stepBpm(-.5f) }, modifier = Modifier.weight(1f))
-        // Switch left = Nudge lit, right = Tempo lit.
-        ModeLabel("Nudge", lit = !home.arrowsTempo) { home.arrowsTempo = false }
-        Switch(checked = home.arrowsTempo, onCheckedChange = { home.arrowsTempo = it })
-        ModeLabel("Tempo", lit = home.arrowsTempo) { home.arrowsTempo = true }
+        // One square: each press swaps between Nudge and Tempo.
+        val cs = MaterialTheme.colorScheme
+        Box(
+            Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).background(cs.primary)
+                .clickable { home.arrowsTempo = !home.arrowsTempo },
+            contentAlignment = Alignment.Center,
+        ) { Text(if (home.arrowsTempo) "Tempo" else "Nudge", color = cs.onPrimary, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
         NudgeArrow("▶", home.arrowsTempo, bend = 1.06f, onTempo = { home.stepBpm(.5f) }, modifier = Modifier.weight(1f))
     }
     Row(verticalAlignment = Alignment.CenterVertically) {

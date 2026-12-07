@@ -28,6 +28,8 @@ data class EditParams(
     val decay: Float = 0f,
     val sustain: Float = 1f,
     val release: Float = 0f,
+    /** Level the attack rises to (0..1); the decay falls from it to the sustain level. */
+    val peak: Float = 1f,
 ) {
     val gainDb: Float get() = (gain - .5f) * 48f                 // -24..+24 dB
     val semitones: Int get() = ((tune - .5f) * 24f).toInt()     // -12..+12
@@ -40,7 +42,7 @@ data class EditParams(
         else -> null
     }
     val isNeutral: Boolean get() = this == EditParams()
-    val hasEnvelope: Boolean get() = attack > 0f || decay > 0f || sustain < 1f || release > 0f
+    val hasEnvelope: Boolean get() = attack > 0f || decay > 0f || sustain < 1f || release > 0f || peak < 1f
 
     fun label(i: Int): String = when (i) {
         0 -> "%+.1f dB".format(gainDb)
@@ -88,11 +90,12 @@ object Dsp {
         val d = p.decay.coerceIn(0f, 1f - a)
         val r = p.release.coerceIn(0f, 1f)
         val s = p.sustain.coerceIn(0f, 1f)
+        val pk = p.peak.coerceIn(0f, 1f)
         for (i in i0 until i1) {
             val t = (i - i0).toFloat() / len
             var g = when {
-                t < a -> t / a
-                t < a + d -> 1f - (1f - s) * (t - a) / d
+                t < a -> pk * t / a
+                t < a + d -> pk + (s - pk) * (t - a) / d
                 else -> s
             }
             if (r > 0f && t >= 1f - r) g *= (1f - t) / r

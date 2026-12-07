@@ -1393,8 +1393,8 @@ class MainActivity : ComponentActivity() {
                     },
                     // Edit: the ADSR lives on the wave, between the flags.
                     envelope = if (page == Page.EDIT) editParams.let { p ->
-                        WaveEnvelope(p.attack, p.decay, p.sustain, p.release, MaterialTheme.colorScheme.primary,
-                            onDrag = { a, d, su, r -> editParams = editParams.copy(attack = a, decay = d, sustain = su, release = r) },
+                        WaveEnvelope(p.attack, p.decay, p.sustain, p.release, p.peak, MaterialTheme.colorScheme.primary,
+                            onDrag = { a, d, su, r, pk -> editParams = editParams.copy(attack = a, decay = d, sustain = su, release = r, peak = pk) },
                             onDragEnd = { applyEdit(editParams) })
                     } else null,
                 )
