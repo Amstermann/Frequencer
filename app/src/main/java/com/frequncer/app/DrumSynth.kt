@@ -103,6 +103,41 @@ object DrumSynth {
         level = .8f,
     )
 
+    /** Base sound per instrument for a locked Random; Other picks one of these. */
+    private val CRASH = SynthPatch("Crash", wave = 2, oscFreq = .8f, modMode = 1, modAmount = .52f, modRate = .75f, oscDecay = .6f,
+        filterMode = 2, filterFreq = .8f, filterQ = .2f, noiseDecay = .85f, mix = .92f, eqFreq = .85f, eqGain = .6f, distort = .1f)
+    private fun base(t: DrumType, r: Random): SynthPatch = when (t) {
+        DrumType.KICK -> if (r.nextFloat() < .7f) PRESETS[0] else PRESETS[8]
+        DrumType.SNARE -> PRESETS[1]
+        DrumType.HIHAT -> if (r.nextFloat() < .6f) PRESETS[2] else PRESETS[3]
+        DrumType.TOM -> PRESETS[4]
+        DrumType.CRASH -> CRASH
+        else -> listOf(PRESETS[5], PRESETS[6], PRESETS[7])[r.nextInt(3)]
+    }
+
+    /**
+     * A random sound like the instrument [type]: its base sound with every control moved a
+     * little, so a Kick stays a kick and a Hat stays a hat. Choices (wave, filter type) stay.
+     */
+    fun random(type: DrumType, r: Random = Random(System.nanoTime())): SynthPatch {
+        val b = base(type, r)
+        fun j(v: Float, a: Float) = (v + (r.nextFloat() * 2f - 1f) * a).coerceIn(0f, 1f)
+        return b.copy(
+            name = "Random",
+            oscFreq = j(b.oscFreq, .06f),
+            modAmount = j(b.modAmount, .06f),
+            modRate = j(b.modRate, .12f),
+            oscDecay = j(b.oscDecay, .06f),
+            filterFreq = j(b.filterFreq, .07f),
+            filterQ = j(b.filterQ, .15f),
+            noiseDecay = j(b.noiseDecay, .06f),
+            mix = j(b.mix, .1f),
+            eqFreq = j(b.eqFreq, .15f),
+            eqGain = j(b.eqGain, .12f),
+            distort = j(b.distort, .12f),
+        )
+    }
+
     /** Envelope 0..1 at [t] s: rise over [a] s, then fall over [d] s (mode 0 exp, 1 linear, 2 clap). */
     private fun envelope(t: Float, a: Float, d: Float, mode: Int): Float {
         if (t < a) return t / a

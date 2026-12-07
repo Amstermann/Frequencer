@@ -51,6 +51,7 @@ fun SynthPage(
 ) {
     val p = patch
     var cat by remember { mutableStateOf(DrumType.KICK) }
+    var randomLock by remember { mutableStateOf(false) }
     var autoPlay by remember { mutableStateOf(true) }
     var sound by remember { mutableStateOf<FloatArray?>(null) }
     var first by remember { mutableStateOf(true) }
@@ -79,7 +80,11 @@ fun SynthPage(
                 }
             }, label = { Text(pre.name) })
         }
-        FilterChip(selected = p.name == "Random", onClick = { set(DrumSynth.random()) }, label = { Text("🎲 Random") })
+        FilterChip(selected = p.name == "Random", onClick = { set(if (randomLock) DrumSynth.random(cat) else DrumSynth.random()) },
+            label = { Text(if (randomLock) "🎲 Random ${cat.label}" else "🎲 Random") })
+        // Lock: Random keeps to the drum picked below (Kick, Snare, ...).
+        FilterChip(selected = randomLock, onClick = { randomLock = !randomLock },
+            label = { Text(if (randomLock) "\uD83D\uDD12" else "\uD83D\uDD13") })
     }
     // The sound's shape.
     val wave = sound
