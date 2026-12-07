@@ -52,6 +52,9 @@ class MusicKey(raw: FloatArray) {
     val tonic = raw.getOrElse(0) { -1f }.roundToInt()
     val minor = raw.getOrElse(1) { 0f } > 0.5f
     val confidence = raw.getOrElse(2) { 0f }
+    /** Short form for file names: "Am", "F#", or "" when there is no clear key. */
+    val short: String
+        get() = if (tonic < 0) "" else KEY_NAMES[tonic % 12] + if (minor) "m" else ""
     val label: String
         get() = if (tonic < 0) "no clear key" else "${KEY_NAMES[tonic % 12]} ${if (minor) "minor" else "major"}" +
             if (confidence < 0.4f) " (unsure)" else ""

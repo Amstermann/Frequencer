@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import org.json.JSONArray
 import org.json.JSONObject
@@ -162,8 +163,32 @@ class SoundLibrary(private val context: Context) {
 
     // ---- Exports ----
 
+    /**
+     * For the next [export] calls (Export page save menu): the name to use instead of the
+     * suggested one (its extension is kept), and a folder the user picked (null = Music/Frequncer).
+     */
+    class Plan(val name: String?, val folder: android.net.Uri?)
+    @Volatile var plan: Plan? = null
+
     /** Writes [bytes] to Music/Frequncer/[fileName] and returns where it went, for the user. */
     fun export(fileName: String, mime: String, bytes: ByteArray): String {
+        val p = plan
+        val chosen = p?.name?.let { cleanName(it) }?.takeIf { it.isNotBlank() }
+        val name = if (chosen != null) chosen + "." + fileName.substringAfterLast('.', "") else fileName
+        p?.folder?.let { tree ->
+            // The folder the user picked; if it can't be written (removed, no access), the default.
+            runCatching {
+                val resolver = context.contentResolver
+                val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+                val doc = DocumentsContract.createDocument(resolver, parent, mime, name) ?: error("no file")
+                resolver.openOutputStream(doc)!!.use { it.write(bytes) }
+                return "${folderLabel(tree)}/$name"
+            }
+        }
+        return exportDefault(name, mime, bytes)
+    }
+
+    private fun exportDefault(fileName: String, mime: String, bytes: ByteArray): String {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val resolver = context.contentResolver
             fun write(collection: android.net.Uri, dir: String): String? {
@@ -185,5 +210,14 @@ class SoundLibrary(private val context: Context) {
         val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "Frequncer").apply { mkdirs() }
         File(dir, fileName).writeBytes(bytes)
         return "${dir.absolutePath}/$fileName"
+    }
+
+    companion object {
+        /** A name that every file system takes. */
+        fun cleanName(s: String): String = s.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().take(120)
+
+        /** A picked folder as the user knows it, e.g. "Music/Beats". */
+        fun folderLabel(tree: android.net.Uri): String =
+            runCatching { DocumentsContract.getTreeDocumentId(tree).substringAfter(':').ifEmpty { "Phone" } }.getOrDefault("Chosen folder")
     }
 }

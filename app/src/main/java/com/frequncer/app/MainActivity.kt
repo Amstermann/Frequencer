@@ -51,6 +51,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.mutableStateListOf
 import android.os.Build
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -230,6 +236,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var themePrefs: ThemePrefs
     private var schemeIndex by mutableIntStateOf(0)
     private var darkMode by mutableStateOf(true)
+    // Export: what goes in suggested file names, and a folder the user picked (saved).
+    private var nameParts by mutableStateOf(NAME_PARTS.map { it.first }.toSet())
+    private var exportFolder by mutableStateOf<Uri?>(null)
     // Metronome click loudness, 0..1 (0.5 = normal), saved.
     private var clickVolume by mutableFloatStateOf(.5f)
     private var buildingKit by mutableStateOf(false)
@@ -245,6 +254,10 @@ class MainActivity : ComponentActivity() {
         themePrefs = ThemePrefs(this)
         backgroundPlay = getSharedPreferences("settings", MODE_PRIVATE).getBoolean("backgroundPlay", false)
         clickVolume = getSharedPreferences("settings", MODE_PRIVATE).getFloat("clickVolume", .5f)
+        getSharedPreferences("settings", MODE_PRIVATE).let { p ->
+            p.getStringSet("nameParts", null)?.let { nameParts = it.toSet() }
+            exportFolder = p.getString("exportFolder", null)?.let { Uri.parse(it) }
+        }
         schemeIndex = themePrefs.scheme
         darkMode = themePrefs.dark
         setContent {
@@ -1154,6 +1167,11 @@ class MainActivity : ComponentActivity() {
                                     // The "playing" notification needs this on Android 13 and later.
                                     if (on && Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 7)
                                 },
+                                nameParts = nameParts,
+                                onNameParts = {
+                                    nameParts = it
+                                    getSharedPreferences("settings", MODE_PRIVATE).edit().putStringSet("nameParts", it).apply()
+                                },
                             )
                             Page.FX -> FxPage(fxState, sound != null, fxBusy, { applyFx(it) }) { bakeFx() }
                             Page.SOUNDS -> {
@@ -1981,37 +1999,53 @@ class MainActivity : ComponentActivity() {
         var drumBars by remember { mutableIntStateOf(1) }
         var ticked by remember { mutableStateOf(setOf(0)) }
         var exporting by remember { mutableStateOf(false) }
-        class Item(val name: String, val about: String, val ready: Boolean, val run: () -> String)
+        var useFolder by remember { mutableStateOf(exportFolder != null) }
+        val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) {
+                runCatching {
+                    contentResolver.takePersistableUriPermission(uri,
+                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                }
+                exportFolder = uri
+                useFolder = true
+                getSharedPreferences("settings", MODE_PRIVATE).edit().putString("exportFolder", uri.toString()).apply()
+            }
+        }
+        class Item(val name: String, val about: String, val ready: Boolean, val kind: String, val drum: Boolean = false, val run: () -> String)
+        var saving by remember { mutableStateOf<List<Item>?>(null) }
         val g = groove
         val gName = g?.let { "${it.source.substringBeforeLast('.').take(40)} ${it.bpm.toInt()}bpm" }
         val items = listOf(
-            Item("Audio between flags", "WAV of the part you picked", true) {
+            Item("Audio between flags", "WAV of the part you picked", true, "loop") {
                 val a = (startLoc * s.samples.size).toInt().coerceIn(0, s.samples.size)
                 val b = (endLoc * s.samples.size).toInt().coerceIn(a, s.samples.size)
                 library.export("$base loop ${stamp()}.wav", "audio/wav", NativeAudio.encodeWav(withFx(s.samples.copyOfRange(a, b), s.sampleRate, loop = loopOn), s.sampleRate))
             },
-            Item("Groove MIDI", if (g != null) "Notes with the song's timing feel" else "Find the groove on the Drums page first", g != null) {
+            Item("Groove MIDI", if (g != null) "Notes with the song's timing feel" else "Find the groove on the Drums page first", g != null, "groove") {
                 library.export("$gName groove ${stamp()}.mid", "audio/midi", g!!.midi)
             },
-            Item("Straight MIDI", if (g != null) "Notes right on the grid" else "Find the groove on the Drums page first", g != null) {
+            Item("Straight MIDI", if (g != null) "Notes right on the grid" else "Find the groove on the Drums page first", g != null, "straight") {
                 library.export("$gName straight ${stamp()}.mid", "audio/midi", g!!.midiQuantized)
             },
-            Item("Groove template", if (g != null) "Timing and velocity only" else "Find the groove on the Drums page first", g != null) {
+            Item("Groove template", if (g != null) "Timing and velocity only" else "Find the groove on the Drums page first", g != null, "groove template") {
                 library.export("$gName groove ${stamp()}.json", "application/json", g!!.templateJson().toByteArray())
             },
-            Item("MIDI loop", "Drum machine pattern, $drumBars bar", true) { drumMachine.exportMidi(drumBars) },
-            Item("WAV loop", "Drum machine as audio, $drumBars bar", drumMachine.kit.any { it != null }) { drumMachine.exportAudio(drumBars) },
-            Item("Sample pack", "My sounds as a zip", true) {
+            Item("MIDI loop", "Drum machine pattern, $drumBars bar", true, "drums ${drumBars}bar", drum = true) { drumMachine.exportMidi(drumBars) },
+            Item("WAV loop", "Drum machine as audio, $drumBars bar", drumMachine.kit.any { it != null }, "drums ${drumBars}bar", drum = true) { drumMachine.exportAudio(drumBars) },
+            Item("Sample pack", "My sounds as a zip", true, "sample pack") {
                 library.exportPack("Frequncer pack " + java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US).format(java.util.Date()))
             },
         )
-        fun runExports(which: List<Item>) {
+        fun runExports(which: List<Item>, names: List<String>, folder: Uri?) {
             exporting = true
             status = "Exporting ${which.size} file${if (which.size == 1) "" else "s"}..."
             scope.launch {
-                val results = which.map { item ->
+                val results = which.mapIndexed { i, item ->
                     try {
-                        "${item.name}: ${withContext(Dispatchers.IO) { item.run() }}"
+                        "${item.name}: ${withContext(Dispatchers.IO) {
+                            library.plan = SoundLibrary.Plan(names.getOrNull(i), folder)
+                            try { item.run() } finally { library.plan = null }
+                        }}"
                     } catch (e: Throwable) {
                         "${item.name} failed: ${e.message}"
                     }
@@ -2043,7 +2077,7 @@ class MainActivity : ComponentActivity() {
                 }
                 Box(
                     Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(LocalAppColors.current.surface2)
-                        .clickable(enabled = item.ready && !exporting) { runExports(listOf(item)) },
+                        .clickable(enabled = item.ready && !exporting) { saving = listOf(item) },
                     contentAlignment = Alignment.Center,
                 ) {
                     androidx.compose.material3.Icon(Icons.of(Icons.EXPORT), contentDescription = "Save ${item.name} now",
@@ -2058,7 +2092,7 @@ class MainActivity : ComponentActivity() {
         SaveFxChip()
         val chosen = items.filterIndexed { i, it -> i in ticked && it.ready }
         Button(
-            onClick = { runExports(chosen) },
+            onClick = { saving = chosen },
             enabled = chosen.isNotEmpty() && !exporting,
             modifier = Modifier.fillMaxWidth(),
         ) { Text(if (exporting) "Exporting..." else "Export ${chosen.size} file${if (chosen.size == 1) "" else "s"}") }
@@ -2068,11 +2102,72 @@ class MainActivity : ComponentActivity() {
                 status = "The groove's pattern, tempo and feel are in the drum machine"
             }) { Text("Groove to drum machine") }
         }
-        Text("Saves to Music/Frequncer (zips to Download/Frequncer).", style = MaterialTheme.typography.bodySmall, color = LocalAppColors.current.muted)
+        Text("Saving asks for the file names and where to put them: Music/Frequncer or a folder you choose. Settings picks what goes in the suggested names.",
+            style = MaterialTheme.typography.bodySmall, color = LocalAppColors.current.muted)
+        // The save menu: a name for each file (suggested, editable) and the place to save to.
+        saving?.let { list ->
+            val names = remember(list) { mutableStateListOf(*list.map { autoName(it.kind, it.drum) }.toTypedArray()) }
+            AlertDialog(
+                onDismissRequest = { saving = null },
+                title = { Text(if (list.size == 1) "Save ${list[0].name}" else "Save ${list.size} files") },
+                text = {
+                    Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        list.forEachIndexed { i, item ->
+                            OutlinedTextField(names[i], { names[i] = it }, label = { Text(item.name) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                        }
+                        Text("Save to", style = MaterialTheme.typography.titleSmall)
+                        Row(Modifier.fillMaxWidth().clickable { useFolder = false }, verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = !useFolder || exportFolder == null, onClick = { useFolder = false })
+                            Text("Music/Frequncer")
+                        }
+                        Row(Modifier.fillMaxWidth().clickable { if (exportFolder != null) useFolder = true else pickFolder.launch(null) },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = useFolder && exportFolder != null, onClick = { if (exportFolder != null) useFolder = true else pickFolder.launch(null) })
+                            Text(exportFolder?.let { SoundLibrary.folderLabel(it) } ?: "A folder you choose", modifier = Modifier.weight(1f))
+                        }
+                        OutlinedButton(onClick = { pickFolder.launch(null) }) { Text(if (exportFolder == null) "Choose folder..." else "Choose another folder...") }
+                    }
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        val folder = if (useFolder) exportFolder else null
+                        saving = null
+                        runExports(list, names.toList(), folder)
+                    }) { Text("Save") }
+                },
+                dismissButton = { TextButton(onClick = { saving = null }) { Text("Cancel") } },
+            )
+        }
         }
     }
 
     private fun stamp() = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+
+    /**
+     * Suggested export name from the parts ticked in Settings: the sound's name, key and tempo
+     * (for drum loops: the Home mood, kit, groove and FX, and the drum machine tempo), what it is
+     * ([kind]), and the date and time.
+     */
+    private fun autoName(kind: String, drum: Boolean): String {
+        val p = nameParts
+        val s = sound
+        val parts = mutableListOf<String>()
+        if ("sample" in p && !drum && s != null) parts += s.name.substringBeforeLast('.').take(40)
+        if (drum && homeBeats.made) {
+            if ("mood" in p) parts += homeBeats.moods[homeBeats.mood].name
+            if ("kit" in p) parts += homeBeats.kits[homeBeats.kit] + " kit"
+            if ("groove" in p) parts += homeBeats.grooves[homeBeats.groove]
+            if ("fx" in p) parts += homeBeats.fxs[homeBeats.fx]
+        }
+        if ("key" in p && !drum) musicKey?.takeIf { keySound === s && it.short.isNotEmpty() }?.let { parts += it.short }
+        if ("bpm" in p) {
+            val b = if (drum) drumMachine.bpm else tempo?.takeIf { it.found && tempoSound === s }?.bpm
+            b?.let { parts += (if (it % 1f == 0f) "${it.toInt()}" else "%.1f".format(it)) + "bpm" }
+        }
+        parts += kind
+        if ("date" in p) parts += stamp()
+        return SoundLibrary.cleanName(parts.joinToString(" "))
+    }
 
     /**
      * A long job's progress: percentage, bar, time so far and, once it can be estimated,

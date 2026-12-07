@@ -455,13 +455,21 @@ private fun NudgeArrow(label: String, tempoMode: Boolean, bend: Float, onTempo: 
     ) { Text(label, color = cs.primary, fontSize = 18.sp) }
 }
 
-/** Settings: light or dark, the colour scheme, and how loud the metronome clicks. */
+/** What can go in suggested export file names: key and the label shown in Settings. */
+val NAME_PARTS = listOf(
+    "sample" to "Sample name", "key" to "Key", "bpm" to "BPM", "mood" to "Mood",
+    "kit" to "Kit", "groove" to "Groove", "fx" to "FX", "date" to "Date and time",
+)
+
+/** Settings: light or dark, background play, metronome loudness, file names, colour scheme. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsPage(
     dark: Boolean, onDark: (Boolean) -> Unit,
     scheme: Int, onScheme: (Int) -> Unit,
     click: Float, onClick: (Float) -> Unit,
     background: Boolean, onBackground: (Boolean) -> Unit,
+    nameParts: Set<String>, onNameParts: (Set<String>) -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text("Dark theme", modifier = Modifier.weight(1f))
@@ -472,6 +480,16 @@ fun SettingsPage(
         Switch(checked = background, onCheckedChange = onBackground)
     }
     LabeledSlider("Metronome click", click, onClick, "${(click * 100).roundToInt()}%")
+    Text("Put in export file names automatically:", style = MaterialTheme.typography.titleSmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        NAME_PARTS.forEach { (key, label) ->
+            FilterChip(selected = key in nameParts, onClick = {
+                onNameParts(if (key in nameParts) nameParts - key else nameParts + key)
+            }, label = { Text(label) })
+        }
+    }
+    Text("Mood, kit, groove and FX go on drum loops made on Home; sample name and key on sounds.",
+        fontSize = 11.sp, color = LocalAppColors.current.muted)
     // Colour scheme: the one in use, with an arrow that opens the list of all 20.
     var open by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
