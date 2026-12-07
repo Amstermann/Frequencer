@@ -34,7 +34,8 @@ enum class DrumType(val label: String, val folder: String, val color: Long) {
 class KitSound(val name: String, val samples: FloatArray, val sampleRate: Int, val file: File? = null)
 
 /** A saved kit: one sound file per drum (null = empty), with the pattern and tempo it was saved with. */
-class SavedKit(val file: File, val name: String, val sounds: List<File?>, val rows: IntArray, val bpm: Float)
+/** [seq]: the full sequencer settings as JSON text (lanes and steps), or null in older kits. */
+class SavedKit(val file: File, val name: String, val sounds: List<File?>, val rows: IntArray, val bpm: Float, val seq: String? = null)
 
 /**
  * "My sounds": hits the user picked, saved as WAV files in one folder per drum type, and
@@ -197,12 +198,13 @@ class SoundLibrary(private val context: Context) {
                     },
                     IntArray(DrumType.entries.size) { i -> rows.optInt(i, 0) },
                     o.optDouble("bpm", 120.0).toFloat(),
+                    o.optJSONObject("seq")?.toString(),
                 )
             }.getOrNull()
         }
 
     /** Saves the kit as "Kit N". Sounds that aren't files yet are saved to my sounds first. */
-    fun saveKit(kit: List<KitSound?>, rows: IntArray, bpm: Float): SavedKit {
+    fun saveKit(kit: List<KitSound?>, rows: IntArray, bpm: Float, seq: String? = null): SavedKit {
         kitsDir.mkdirs()
         val files = kit.mapIndexed { i, s ->
             s?.let { it.file ?: save(DrumType.entries[i], it.samples, it.sampleRate) }
@@ -219,8 +221,9 @@ class SoundLibrary(private val context: Context) {
             .put("sounds", JSONArray(files.map { it?.absolutePath ?: "" }))
             .put("rows", JSONArray(rows.toList()))
             .put("bpm", bpm.toDouble())
+        seq?.let { o.put("seq", JSONObject(it)) }
         file.writeText(o.toString())
-        return SavedKit(file, name, files, rows, bpm)
+        return SavedKit(file, name, files, rows, bpm, seq)
     }
 
     // ---- Exports ----

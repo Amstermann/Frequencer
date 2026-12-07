@@ -47,6 +47,8 @@ public:
         if (pad >= 0 && pad < kPadCount) {
             padFromSeq_[pad].store(false);
             pads_[pad].setGain(1.0f);
+            pads_[pad].setRate(1.0f);
+            pads_[pad].setDecay(1.0f);
             pads_[pad].play();
         }
     }

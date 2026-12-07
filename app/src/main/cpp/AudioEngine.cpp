@@ -1,5 +1,7 @@
 #include "AudioEngine.h"
 
+#include <cmath>
+
 #include <android/log.h>
 #include <algorithm>
 
@@ -124,14 +126,14 @@ oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* stream,
         }
         done = upTo;
     };
-    seq_.process(numFrames, stream->getSampleRate(), [&](int at, int step) {
+    seq_.process(numFrames, stream->getSampleRate(), [&](int at, const StepSequencer::Hit& h) {
         renderPads(at);
-        for (int row = 0; row < StepSequencer::kRows; ++row)
-            if (seq_.step(row, step)) {
-                pads_[row].setGain(seq_.velocity(row, step));
-                padFromSeq_[row].store(true);
-                pads_[row].play();
-            }
+        SamplePlayer& pad = pads_[h.row];
+        pad.setGain(h.gain);
+        pad.setRate(h.semitones == 0.0f ? 1.0f : std::pow(2.0f, h.semitones / 12.0f));
+        pad.setDecay(h.decay);
+        padFromSeq_[h.row].store(true);
+        pad.play();
     });
     renderPads(numFrames);
     if (bus) {

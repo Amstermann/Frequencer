@@ -156,6 +156,8 @@ class MainActivity : ComponentActivity() {
     private var backgroundPlay by mutableStateOf(false)
     private var inBackground = false
     private var railShown by mutableStateOf(true)
+    /** The drum sequencer fills the screen, phone sideways. */
+    private var seqFull by mutableStateOf(false)
     // Stem mixer channels (one per stem, without the full mix) and the job making the mix.
     private var mixChannels by mutableStateOf<List<MixChannel>>(emptyList())
     private var mixJob: Job? = null
@@ -1088,6 +1090,49 @@ class MainActivity : ComponentActivity() {
             if (busy) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
+        // Bottom bar of every page; the full-screen sequencer has it in its top bar.
+        val transportBar: @Composable () -> Unit = {
+            TransportBar(
+                playing = if (page == Page.DRUMS || page == Page.KIT) drumMachine.playing else samplePlaying,
+                recording = recording || countLeft > 0,
+                metronomeOn = metronomeOn,
+                metronomeBpm = clickBpm,
+                loopOn = loopOn,
+                hasSound = sound != null,
+                onPlayPause = { playPause() },
+                onStop = { stopAll() },
+                onRecord = {
+                    when {
+                        recording -> finishRecording()
+                        countLeft > 0 -> countJob?.cancel()
+                        ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) ==
+                            PackageManager.PERMISSION_GRANTED -> beginRecording()
+                        else -> askMic.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                undoLabel = undo.undoLabel,
+                redoLabel = undo.redoLabel,
+                onUndo = { undo.undo()?.let { status = "Undid: $it" } },
+                onRedo = { undo.redo()?.let { status = "Redid: $it" } },
+                onMetronome = { toggleMetronome() },
+                onLoop = {
+                    loopOn = !loopOn
+                    NativeAudio.setSampleLoop(loopOn)
+                },
+                onSaveLoop = { saveLoop() },
+                onTrim = { trimToLoop() },
+            )
+        }
+        // Full-screen sequencer: the phone turns sideways; Back or the corner button leaves it.
+        LaunchedEffect(seqFull) {
+            requestedOrientation = if (seqFull) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+        if (seqFull) {
+            androidx.activity.compose.BackHandler { seqFull = false }
+            FullSequencer(drumMachine, onClose = { seqFull = false }, transport = transportBar)
+            return
+        }
         val swipe = with(LocalDensity.current) { 60.dp.toPx() }
         Row(Modifier.fillMaxSize()) {
             AnimatedVisibility(
@@ -1200,7 +1245,7 @@ class MainActivity : ComponentActivity() {
                                 }, onPick = { f, k -> pickFile(f, k) }) { status = it }
                             }
                             Page.DRUMS -> {
-                                DrumMachineScreen(drumMachine, onPick = { pickPad(it) }) { status = it }
+                                DrumMachineScreen(drumMachine, onPick = { pickPad(it) }, onFull = { seqFull = true }) { status = it }
                                 sound?.let { s -> MusicSection(s, Page.DRUMS) {} }
                             }
                             else -> {}  // the other pages use Screen
@@ -1225,36 +1270,7 @@ class MainActivity : ComponentActivity() {
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                TransportBar(
-                    playing = if (page == Page.DRUMS || page == Page.KIT) drumMachine.playing else samplePlaying,
-                    recording = recording || countLeft > 0,
-                    metronomeOn = metronomeOn,
-                    metronomeBpm = clickBpm,
-                    loopOn = loopOn,
-                    hasSound = sound != null,
-                    onPlayPause = { playPause() },
-                    onStop = { stopAll() },
-                    onRecord = {
-                        when {
-                            recording -> finishRecording()
-                            countLeft > 0 -> countJob?.cancel()
-                            ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) ==
-                                PackageManager.PERMISSION_GRANTED -> beginRecording()
-                            else -> askMic.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    },
-                    undoLabel = undo.undoLabel,
-                    redoLabel = undo.redoLabel,
-                    onUndo = { undo.undo()?.let { status = "Undid: $it" } },
-                    onRedo = { undo.redo()?.let { status = "Redid: $it" } },
-                    onMetronome = { toggleMetronome() },
-                    onLoop = {
-                        loopOn = !loopOn
-                        NativeAudio.setSampleLoop(loopOn)
-                    },
-                    onSaveLoop = { saveLoop() },
-                    onTrim = { trimToLoop() },
-                )
+                transportBar()
             }
         }
     }

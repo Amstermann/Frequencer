@@ -86,6 +86,14 @@ object NativeAudio {
     external fun seqSetFeel(on: Boolean, offsetsMs: FloatArray, velocities: FloatArray)
 
     external fun seqCurrentStep(): Int
+    /** Full sequencer lane: steps per quarter (1, 2, 3, 4, 6, 8), length 1..16, direction 0 forward 1 backward 2 pendulum 3 random, swing 0..1. */
+    external fun seqSetLane(row: Int, perQuarter: Int, length: Int, direction: Int, swing: Float)
+    /** Swing (0..1) for every lane and humanize (0..1: random timing up to 20 ms and loudness). */
+    external fun seqSetGlobal(swing: Float, humanize: Float)
+    /** One step: chance 0..1, roll 1..4, nudge ms (-60..60), pitch semitones (-24..24), decay 0..1. */
+    external fun seqSetStepParams(row: Int, step: Int, chance: Float, roll: Int, nudgeMs: Float, semitones: Float, decay: Float)
+    /** Step of this lane being heard now, or -1. */
+    external fun seqLaneStep(row: Int): Int
 
     /** Mono 16-bit WAV file bytes. */
     external fun encodeWav(samples: FloatArray, sampleRate: Int): ByteArray

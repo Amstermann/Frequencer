@@ -73,6 +73,10 @@ public:
 
     // Loudness (0..1) for the next renders, e.g. a drum hit's velocity.
     void setGain(float g) { gain_.store(std::clamp(g, 0.0f, 1.0f)); }
+    // For the next play(): speed (2 = an octave up, 0.5 = an octave down) and decay (0..1:
+    // the hit fades out over that share of its length; 1 = plays out in full).
+    void setRate(float r) { rate_.store(std::clamp(r, 0.25f, 4.0f)); }
+    void setDecay(float d) { decay_.store(std::clamp(d, 0.0f, 1.0f)); }
 
     // Looping: at the end locator, play goes on from the start locator instead of stopping.
     void setLooping(bool on) { looping_.store(on); }
@@ -103,7 +107,10 @@ public:
             const size_t endNow = static_cast<size_t>(endFrac_.load() * static_cast<float>(data_.size()));
             if (sounding_.load() && position_ < endNow) {
                 tailSrc_ = &data_;
-                tailPos_ = position_;
+                tailF_ = fpos_;
+                tailRate_ = curRate_;
+                tailEnvLen_ = envLen_;
+                tailEnvDone_ = envDone_;
                 tailEnd_ = endNow;
                 tailGl_ = lastGl_;
                 tailGr_ = lastGr_;
@@ -126,6 +133,11 @@ public:
             const float cue = cueFrac_.load();
             const float from = (cue >= start && cue < endFrac_.load()) ? cue : start;
             position_ = static_cast<size_t>(from * static_cast<float>(size));
+            fpos_ = static_cast<double>(position_);
+            curRate_ = rate_.load();
+            const float decay = decay_.load();
+            envLen_ = decay < 1.0f ? std::max(32.0, decay * static_cast<double>(end - std::min(end, position_)) / curRate_) : 0.0;
+            envDone_ = 0;
         }
 
         const bool loop = looping_.load();
@@ -138,19 +150,54 @@ public:
         lastGr_ = gr;
         sounding_.store(true);
         const size_t loopStart = std::min(end, static_cast<size_t>(startFrac_.load() * static_cast<float>(size)));
-        for (int i = 0; i < numFrames; ++i, ++position_) {
-            if (position_ >= end) {
-                if (!loop || end <= loopStart) break;
-                position_ = loopStart;
+        if (curRate_ == 1.0f && envLen_ <= 0) {
+            for (int i = 0; i < numFrames; ++i, ++position_) {
+                if (position_ >= end) {
+                    if (!loop || end <= loopStart) break;
+                    position_ = loopStart;
+                }
+                const float l = data_[position_];
+                if (channels >= 2) {
+                    out[i * channels] += l * gl;
+                    out[i * channels + 1] += (stereo ? right_[position_] : l) * gr;
+                    for (int c = 2; c < channels; ++c) out[i * channels + c] += l * gain;
+                } else {
+                    out[i] += (stereo ? .5f * (l + right_[position_]) : l) * gain;
+                }
             }
-            const float l = data_[position_];
-            if (channels >= 2) {
-                out[i * channels] += l * gl;
-                out[i * channels + 1] += (stereo ? right_[position_] : l) * gr;
-                for (int c = 2; c < channels; ++c) out[i * channels + c] += l * gain;
-            } else {
-                out[i] += (stereo ? .5f * (l + right_[position_]) : l) * gain;
+            fpos_ = static_cast<double>(position_);
+        } else {
+            // Pitched (read at [curRate_] with linear interpolation) and/or fading out.
+            for (int i = 0; i < numFrames; ++i) {
+                if (fpos_ >= static_cast<double>(end)) {
+                    if (!loop || end <= loopStart) break;
+                    fpos_ = static_cast<double>(loopStart);
+                }
+                float e = 1.0f;
+                if (envLen_ > 0) {
+                    const double left = 1.0 - envDone_ / envLen_;
+                    if (left <= 0) {
+                        fpos_ = static_cast<double>(end);
+                        break;
+                    }
+                    e = static_cast<float>(left * left);
+                    envDone_ += 1;
+                }
+                const size_t k = static_cast<size_t>(fpos_);
+                const size_t k2 = k + 1 < end ? k + 1 : k;
+                const float fr = static_cast<float>(fpos_ - static_cast<double>(k));
+                const float l = (data_[k] + fr * (data_[k2] - data_[k])) * e;
+                const float r = stereo ? (right_[k] + fr * (right_[k2] - right_[k])) * e : l;
+                if (channels >= 2) {
+                    out[i * channels] += l * gl;
+                    out[i * channels + 1] += r * gr;
+                    for (int c = 2; c < channels; ++c) out[i * channels + c] += l * gain;
+                } else {
+                    out[i] += (stereo ? .5f * (l + r) : l) * gain;
+                }
+                fpos_ += curRate_;
             }
+            position_ = static_cast<size_t>(fpos_);
         }
         if (position_ >= end && !(loop && end > loopStart)) {
             playing_.store(false);
@@ -167,16 +214,30 @@ private:
         const std::vector<float>* src = tailSrc_;
         if (!src) { tailActive_.store(false); return; }
         const size_t n = std::min(tailEnd_, src->size());
-        for (int i = 0; i < numFrames && tailPos_ < n; ++i, ++tailPos_) {
-            const float v = (*src)[tailPos_];
+        const double end = static_cast<double>(n);
+        bool done = false;
+        for (int i = 0; i < numFrames; ++i) {
+            if (tailF_ >= end) { done = true; break; }
+            float e = 1.0f;
+            if (tailEnvLen_ > 0) {
+                const double left = 1.0 - tailEnvDone_ / tailEnvLen_;
+                if (left <= 0) { done = true; break; }
+                e = static_cast<float>(left * left);
+                tailEnvDone_ += 1;
+            }
+            const size_t k = static_cast<size_t>(tailF_);
+            const size_t k2 = k + 1 < n ? k + 1 : k;
+            const float fr = static_cast<float>(tailF_ - static_cast<double>(k));
+            const float v = ((*src)[k] + fr * ((*src)[k2] - (*src)[k])) * e;
             if (channels >= 2) {
                 out[i * channels] += v * tailGl_;
                 out[i * channels + 1] += v * tailGr_;
             } else {
                 out[i] += v * .5f * (tailGl_ + tailGr_);
             }
+            tailF_ += tailRate_;
         }
-        if (tailPos_ >= n) {
+        if (done || tailF_ >= end) {
             tailActive_.store(false);
             tailSrc_ = nullptr;
         }
@@ -187,7 +248,14 @@ private:
     bool hasPending_ = false;
     std::vector<float> tailKeep_;
     const std::vector<float>* tailSrc_ = nullptr;
-    size_t tailPos_ = 0, tailEnd_ = 0;
+    size_t tailEnd_ = 0;
+    double tailF_ = 0, tailEnvLen_ = 0, tailEnvDone_ = 0;
+    float tailRate_ = 1.0f;
+    // The hit playing now: exact read position, speed, and fade (output frames; 0 = none).
+    double fpos_ = 0, envLen_ = 0, envDone_ = 0;
+    float curRate_ = 1.0f;
+    std::atomic<float> rate_{1.0f};
+    std::atomic<float> decay_{1.0f};
     float tailGl_ = 1, tailGr_ = 1, lastGl_ = 1, lastGr_ = 1;
     std::atomic<bool> sounding_{false};
     std::atomic<bool> tailActive_{false};

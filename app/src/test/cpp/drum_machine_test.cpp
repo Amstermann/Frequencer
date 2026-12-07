@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 #include "DrumExport.h"
@@ -26,16 +27,18 @@ void testSequencer() {
 
     // Nothing happens before play.
     int calls = 0;
-    seq.process(512, 48000, [&](int, int) { ++calls; });
+    seq.process(512, 48000, [&](int, const StepSequencer::Hit&) { ++calls; });
     assert(calls == 0 && seq.currentStep() == -1);
 
     // Steps arrive every 6000 frames, at the right offset inside each buffer, 0..15 then 0 again.
+    for (int s = 0; s < 16; ++s) seq.setStep(0, s, true);  // a hit on every step
     seq.play();
     std::vector<long> at;
     std::vector<int> steps;
     long frame = 0;
     for (int b = 0; b < 400; ++b) {  // 400 * 480 = 192000 frames = 32 steps
-        seq.process(480, 48000, [&](int off, int st) {
+        seq.process(480, 48000, [&](int off, const StepSequencer::Hit& h) {
+            const int st = h.step;
             assert(off >= 0 && off < 480);
             at.push_back(frame + off);
             steps.push_back(st);
@@ -71,12 +74,14 @@ void testFeel() {
     assert(std::fabs(seq.velocity(0, 2) - 0.5f) < 1e-6f);
     seq.setUserVelocity(0, 2, 1.0f);
     seq.setFeelOn(true);
+    for (int s = 0; s < 16; ++s) seq.setStep(0, s, true);  // a hit on every step
     seq.play();
     std::vector<long> at;
     std::vector<int> steps;
     long frame = 0;
     for (int b = 0; b < 400; ++b) {
-        seq.process(480, 48000, [&](int off, int st) {
+        seq.process(480, 48000, [&](int off, const StepSequencer::Hit& h) {
+            const int st = h.step;
             assert(off >= 0 && off < 480);
             at.push_back(frame + off);
             steps.push_back(st);
@@ -193,28 +198,123 @@ void testNudge() {
     // 120 BPM at 1000 Hz: a step every 125 frames; a 20 ms nudge moves the next steps 20 frames later.
     StepSequencer seq;
     seq.setBpm(120);
+    for (int s = 0; s < 16; ++s) seq.setStep(0, s, true);  // a hit on every step
     seq.play();
     std::vector<int> at;
-    seq.process(100, 1000, [&](int f, int) { at.push_back(f); });
+    seq.process(100, 1000, [&](int f, const StepSequencer::Hit&) { at.push_back(f); });
     seq.nudge(20);
-    seq.process(100, 1000, [&](int f, int) { at.push_back(100 + f); });
+    seq.process(100, 1000, [&](int f, const StepSequencer::Hit&) { at.push_back(100 + f); });
     seq.nudge(-10);
-    seq.process(200, 1000, [&](int f, int) { at.push_back(200 + f); });
+    seq.process(200, 1000, [&](int f, const StepSequencer::Hit&) { at.push_back(200 + f); });
     assert(at.size() == 4 && at[0] == 0 && at[1] == 145 && at[2] == 260 && at[3] == 385);
     std::puts("nudge moves the beat later and earlier");
     // Bend 2x: steps come twice as often while held, then back to normal.
     StepSequencer b;
     b.setBpm(120);
+    for (int s = 0; s < 16; ++s) b.setStep(0, s, true);  // a hit on every step
     b.play();
     std::vector<int> bt;
     b.setBend(2.0f);
-    b.process(130, 1000, [&](int f, int) { bt.push_back(f); });
+    b.process(130, 1000, [&](int f, const StepSequencer::Hit&) { bt.push_back(f); });
     b.setBend(1.0f);
-    b.process(200, 1000, [&](int f, int) { bt.push_back(130 + f); });
+    b.process(200, 1000, [&](int f, const StepSequencer::Hit&) { bt.push_back(130 + f); });
     assert(bt.size() == 5 && bt[1] == 62 && bt[2] == 125 && bt[3] == 187 && bt[4] == 312);
     std::puts("bend speeds the beat up while held");
 }
 }  // namespace
+
+// Runs [frames] frames in buffers of 100 at 1000 Hz and returns (frame, hit) of each hit.
+std::vector<std::pair<long, StepSequencer::Hit>> run(StepSequencer& seq, int frames) {
+    std::vector<std::pair<long, StepSequencer::Hit>> out;
+    for (long f = 0; f < frames; f += 100)
+        seq.process(100, 1000, [&](int off, const StepSequencer::Hit& h) { out.push_back({f + off, h}); });
+    return out;
+}
+
+void testLanes() {
+    // 120 BPM at 1000 Hz: a quarter is 500 frames, a 16th 125.
+    {   // Rate: kick in 8ths (250 frames), hats in 32nds (62.5), each lane on its own clock.
+        StepSequencer seq;
+        seq.setBpm(120);
+        seq.setLane(0, 2, 16, StepSequencer::kForward, 0);
+        seq.setLane(2, 8, 16, StepSequencer::kForward, 0);
+        for (int s = 0; s < 16; ++s) { seq.setStep(0, s, true); seq.setStep(2, s, true); }
+        seq.play();
+        auto h = run(seq, 1000);
+        int kicks = 0, hats = 0;
+        for (auto& [f, hit] : h) {
+            if (hit.row == 0) { assert(f == kicks * 250); ++kicks; }
+            if (hit.row == 2) { assert(std::labs(f - static_cast<long>(hats * 62.5)) <= 1); ++hats; }
+        }
+        assert(kicks == 4 && hats == 16);
+    }
+    {   // Length 3 loops 0,1,2,0,1,2; backward 2,1,0; pendulum 0,1,2,1,0,1.
+        StepSequencer seq;
+        seq.setBpm(120);
+        for (int r = 0; r < 3; ++r) for (int s = 0; s < 16; ++s) seq.setStep(r, s, true);
+        seq.setLane(0, 4, 3, StepSequencer::kForward, 0);
+        seq.setLane(1, 4, 3, StepSequencer::kBackward, 0);
+        seq.setLane(2, 4, 3, StepSequencer::kPendulum, 0);
+        seq.play();
+        std::vector<int> a, b, c;
+        for (auto& [f, hit] : run(seq, 700)) (hit.row == 0 ? a : hit.row == 1 ? b : c).push_back(hit.step);
+        assert((a == std::vector<int>{0, 1, 2, 0, 1, 2}));
+        assert((b == std::vector<int>{2, 1, 0, 2, 1, 0}));
+        assert((c == std::vector<int>{0, 1, 2, 1, 0, 1}));
+        assert(seq.laneStep(0) == 2 && seq.laneLength(0) == 3);
+    }
+    {   // Swing 0.5 on the lane + global 0.2 = 0.7: every second step 0.35 * 125 frames late.
+        StepSequencer seq;
+        seq.setBpm(120);
+        for (int s = 0; s < 16; ++s) seq.setStep(0, s, true);
+        seq.setLane(0, 4, 16, StepSequencer::kForward, 0.5f);
+        seq.setGlobal(0.2f, 0);
+        seq.play();
+        auto h = run(seq, 500);
+        assert(h.size() == 4 && h[0].first == 0 && h[1].first == 125 + 43 && h[2].first == 250 && h[3].first == 375 + 43);
+    }
+    {   // Per step: chance 0 never plays, roll 3 = three hits in the step, nudge -20 ms early,
+        // pitch and decay handed to the pad, velocity kept.
+        StepSequencer seq;
+        seq.setBpm(120);
+        for (int s = 0; s < 4; ++s) seq.setStep(0, s, true);
+        seq.setStepParams(0, 1, 0.0f, 1, 0, 0, 1);
+        seq.setStepParams(0, 2, 1.0f, 3, 0, 7, 0.5f);
+        seq.setStepParams(0, 3, 1.0f, 1, -20, 0, 1);
+        seq.setUserVelocity(0, 2, 0.5f);
+        seq.play();
+        auto h = run(seq, 500);
+        assert(h.size() == 5);
+        assert(h[0].first == 0 && h[0].second.step == 0);
+        assert(h[1].first == 250 && h[2].first == 291 && h[3].first == 333);  // roll: 250, 291.7, 333.3
+        assert(h[1].second.semitones == 7 && h[1].second.decay == 0.5f && h[1].second.gain == 0.5f);
+        assert(std::fabs(h[2].second.gain - 0.4f) < 1e-6f);                    // later roll hits a bit softer
+        assert(h[4].first == 355 && h[4].second.step == 3);                      // 375 - 20
+        // Chance 0.5 plays about half the time.
+        StepSequencer c;
+        c.setBpm(120);
+        for (int s = 0; s < 16; ++s) { c.setStep(0, s, true); c.setStepParams(0, s, 0.5f, 1, 0, 0, 1); }
+        c.play();
+        const size_t n = run(c, 125 * 400).size();
+        assert(n > 160 && n < 240);
+    }
+    {   // Humanize 1: hits within 20 ms of the grid, and not all on it.
+        StepSequencer seq;
+        seq.setBpm(120);
+        for (int s = 0; s < 16; ++s) seq.setStep(0, s, true);
+        seq.setGlobal(0, 1.0f);
+        seq.play();
+        auto h = run(seq, 125 * 40);
+        int off = 0;
+        for (auto& [f, hit] : h) {
+            const long grid = static_cast<long>(std::lround(f / 125.0)) * 125;
+            assert(std::labs(f - grid) <= 20 && hit.gain <= 1.0f && hit.gain >= 0.69f);
+            if (f != grid) ++off;
+        }
+        assert(h.size() >= 39 && h.size() <= 41 && off > 20);
+    }
+    std::puts("lanes: rate, length, direction, swing; steps: chance, roll, nudge, pitch, decay; humanize");
+}
 
 int main() {
     testNudge();
@@ -222,6 +322,7 @@ int main() {
     testFeel();
     testMidi();
     testLoopAndWav();
+    testLanes();
     std::puts("Drum machine tests passed");
     return 0;
 }

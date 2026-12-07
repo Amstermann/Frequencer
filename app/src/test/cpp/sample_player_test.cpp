@@ -222,7 +222,48 @@ static void testPadModeNoCut() {
     std::puts("pad mode: old hits ring on and blend; a new sample waits for the next hit");
 }
 
+static void testRateAndDecay() {
+    // A ramp 0,1,2,...,99. Rate 2 reads every second value (an octave up, half as long);
+    // rate 0.5 reads in between (linear), twice as long.
+    std::vector<float> ramp(100);
+    for (int i = 0; i < 100; ++i) ramp[i] = static_cast<float>(i) / 100.0f;
+    SamplePlayer s;
+    s.setPadMode(true);
+    s.setSample(ramp);
+    s.setRate(2.0f);
+    s.play();
+    std::vector<float> out(80, 0.0f);
+    s.render(out.data(), 80, 1);
+    assert(std::fabs(out[10] - 0.20f) < 1e-5f && std::fabs(out[49] - 0.98f) < 1e-5f);
+    assert(out[50] == 0.0f && !s.isPlaying());           // done after 50 frames
+    s.setRate(0.5f);
+    s.play();
+    std::fill(out.begin(), out.end(), 0.0f);
+    s.render(out.data(), 80, 1);
+    assert(std::fabs(out[3] - 0.015f) < 1e-5f);           // halfway between 0.01 and 0.02
+    assert(s.isPlaying());                                 // 200 frames long
+    // Decay 0.5: fades to silence over half the sound (50 frames) instead of playing 100.
+    SamplePlayer d;
+    d.setPadMode(true);
+    d.setSample(std::vector<float>(100, 1.0f));
+    d.setDecay(0.5f);
+    d.play();
+    std::vector<float> o(100, 0.0f);
+    d.render(o.data(), 100, 1);
+    assert(o[0] == 1.0f && o[25] < 0.3f && o[25] > 0.2f && o[49] < 0.01f && o[60] == 0.0f);
+    assert(!d.isPlaying());
+    // Back to rate 1, decay 1: plays exactly as before.
+    d.setDecay(1.0f);
+    d.setRate(1.0f);
+    d.play();
+    std::fill(o.begin(), o.end(), 0.0f);
+    d.render(o.data(), 100, 1);
+    assert(o[0] == 1.0f && o[99] == 1.0f);
+    std::puts("pitch (rate) and decay per hit");
+}
+
 int main() {
+    testRateAndDecay();
     testResampler();
     testPlayer();
     testRange();

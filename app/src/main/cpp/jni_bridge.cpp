@@ -361,6 +361,32 @@ Java_com_frequncer_app_NativeAudio_seqCurrentStep(JNIEnv*, jobject) {
     return engine ? engine->sequencer().currentStep() : -1;
 }
 
+// Full sequencer: a lane's rate (steps per quarter), length, direction and swing.
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_seqSetLane(JNIEnv*, jobject, jint row, jint perQuarter, jint length, jint direction,
+                                              jfloat swing) {
+    if (!engine) engine = std::make_unique<AudioEngine>();
+    engine->sequencer().setLane(row, perQuarter, length, direction, swing);
+}
+
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_seqSetGlobal(JNIEnv*, jobject, jfloat swing, jfloat humanize) {
+    if (!engine) engine = std::make_unique<AudioEngine>();
+    engine->sequencer().setGlobal(swing, humanize);
+}
+
+JNIEXPORT void JNICALL
+Java_com_frequncer_app_NativeAudio_seqSetStepParams(JNIEnv*, jobject, jint row, jint step, jfloat chance, jint roll,
+                                                    jfloat nudgeMs, jfloat semitones, jfloat decay) {
+    if (!engine) engine = std::make_unique<AudioEngine>();
+    engine->sequencer().setStepParams(row, step, chance, roll, nudgeMs, semitones, decay);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_frequncer_app_NativeAudio_seqLaneStep(JNIEnv*, jobject, jint row) {
+    return engine ? engine->sequencer().laneStep(row) : -1;
+}
+
 namespace {
 jbyteArray toJavaBytes(JNIEnv* env, const std::vector<uint8_t>& v) {
     jbyteArray a = env->NewByteArray(static_cast<jsize>(v.size()));

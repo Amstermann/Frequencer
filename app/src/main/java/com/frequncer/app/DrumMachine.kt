@@ -54,6 +54,27 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+/**
+ * Full sequencer, one lane (drum row): steps per quarter note (1 = 1/4, 2 = 1/8, 3 = 1/8T,
+ * 4 = 1/16, 6 = 1/16T, 8 = 1/32), how many steps before it loops (1..16), direction
+ * (0 forward, 1 backward, 2 pendulum, 3 random) and swing (0..1).
+ */
+data class Lane(val perQuarter: Int = 4, val length: Int = 16, val direction: Int = 0, val swing: Float = 0f) {
+    val rateLabel: String get() = RATES.firstOrNull { it.second == perQuarter }?.first ?: "1/16"
+    companion object {
+        val RATES = listOf("1/4" to 1, "1/8" to 2, "1/8T" to 3, "1/16" to 4, "1/16T" to 6, "1/32" to 8)
+        val DIRECTIONS = listOf("Forward", "Backward", "Pendulum", "Random")
+    }
+}
+
+/**
+ * Full sequencer, one step of one lane: loudness, chance it plays (0..1), roll (1..4 hits in
+ * the step), nudge (ms, late > 0), pitch (semitones) and decay (0..1 of the sound's length).
+ */
+data class StepSet(val vel: Float = 1f, val chance: Float = 1f, val roll: Int = 1, val nudgeMs: Float = 0f, val pitch: Int = 0, val decay: Float = 1f)
+
+private fun defaultSteps() = List(DrumType.entries.size) { List(16) { StepSet() } }
+
 /** Pad used to preview a sound (hit squares, my sounds) without touching the kit. */
 const val PREVIEW_PAD = 6
 
@@ -98,15 +119,136 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
         refreshKits()
     }
 
-    private class State(val kit: List<KitSound?>, val rows: List<Int>, val bpm: Float, val feel: GrooveFeel?, val feelOn: Boolean)
+    private data class SeqState(val lanes: List<Lane>, val steps: List<List<StepSet>>, val swing: Float, val humanize: Float)
+    private class State(val kit: List<KitSound?>, val rows: List<Int>, val bpm: Float, val feel: GrooveFeel?, val feelOn: Boolean, val seq: SeqState)
 
-    private fun state() = State(kit, rows, bpm, feel, feelOn)
+    private fun seqState() = SeqState(lanes, stepSets, globalSwing, humanize)
+    private fun state() = State(kit, rows, bpm, feel, feelOn, seqState())
+
+    // ---- Full sequencer: lanes, per-step settings, global swing and humanize ----
+    var lanes by mutableStateOf(List(types.size) { Lane() })
+        private set
+    var stepSets by mutableStateOf(defaultSteps())
+        private set
+    var globalSwing by mutableFloatStateOf(0f)
+        private set
+    var humanize by mutableFloatStateOf(0f)
+        private set
+
+    fun setLane(row: Int, lane: Lane) {
+        if (row !in types.indices) return
+        val l = lane.copy(length = lane.length.coerceIn(1, 16), direction = lane.direction.coerceIn(0, 3), swing = lane.swing.coerceIn(0f, 1f))
+        lanes = lanes.toMutableList().also { it[row] = l }
+        NativeAudio.seqSetLane(row, l.perQuarter, l.length, l.direction, l.swing)
+    }
+
+    fun setStepSet(row: Int, step: Int, p: StepSet) {
+        if (row !in types.indices || step !in 0 until 16) return
+        val c = p.copy(vel = p.vel.coerceIn(0.05f, 1f), chance = p.chance.coerceIn(0f, 1f), roll = p.roll.coerceIn(1, 4),
+            nudgeMs = p.nudgeMs.coerceIn(-60f, 60f), pitch = p.pitch.coerceIn(-24, 24), decay = p.decay.coerceIn(0.05f, 1f))
+        stepSets = stepSets.toMutableList().also { rowList -> rowList[row] = rowList[row].toMutableList().also { it[step] = c } }
+        NativeAudio.seqSetVelocity(row, step, c.vel)
+        NativeAudio.seqSetStepParams(row, step, c.chance, c.roll, c.nudgeMs, c.pitch.toFloat(), c.decay)
+    }
+
+    fun setGlobal(swing: Float, humanizeAmount: Float) {
+        globalSwing = swing.coerceIn(0f, 1f)
+        humanize = humanizeAmount.coerceIn(0f, 1f)
+        NativeAudio.seqSetGlobal(globalSwing, humanize)
+    }
+
+    private fun applySeq(s: SeqState) {
+        s.lanes.forEachIndexed { r, l -> if (l != lanes[r]) setLane(r, l) }
+        s.steps.forEachIndexed { r, row -> row.forEachIndexed { st, p -> if (p != stepSets[r][st]) setStepSet(r, st, p) } }
+        if (s.swing != globalSwing || s.humanize != humanize) setGlobal(s.swing, s.humanize)
+    }
+
+    /** Lane [row]'s steps moved one place later (+1) or earlier (-1), within its length, with their settings. */
+    fun shiftLane(row: Int, by: Int) {
+        val len = lanes[row].length
+        val mask = rows[row]
+        val sets = stepSets[row]
+        val newSets = sets.toMutableList()
+        var m = mask and ((1 shl len) - 1).inv()
+        for (s in 0 until len) {
+            val to = Math.floorMod(s + by, len)
+            if ((mask shr s) and 1 == 1) m = m or (1 shl to)
+            newSets[to] = sets[s]
+        }
+        rows = rows.toMutableList().also { it[row] = m }
+        for (s in 0 until 16) {
+            NativeAudio.seqSetStep(row, s, (m shr s) and 1 == 1)
+            if (newSets[s] != sets[s]) setStepSet(row, s, newSets[s])
+        }
+    }
+
+    /** Random hits on lane [row] (about [density] of its steps), with new loudness. */
+    fun randomLane(row: Int, density: Float = .4f) {
+        val r = kotlin.random.Random(System.nanoTime())
+        var m = 0
+        for (s in 0 until lanes[row].length) if (r.nextFloat() < density) m = m or (1 shl s)
+        rows = rows.toMutableList().also { it[row] = m }
+        for (s in 0 until 16) {
+            NativeAudio.seqSetStep(row, s, (m shr s) and 1 == 1)
+            setStepSet(row, s, stepSets[row][s].copy(vel = .5f + r.nextFloat() * .5f))
+        }
+    }
+
+    /** Clears lane [row]: no hits, every step back to plain. */
+    fun clearLane(row: Int) {
+        rows = rows.toMutableList().also { it[row] = 0 }
+        for (s in 0 until 16) {
+            NativeAudio.seqSetStep(row, s, false)
+            if (stepSets[row][s] != StepSet()) setStepSet(row, s, StepSet())
+        }
+    }
+
+    /** Saves the sequencer settings as JSON text (for saved kits). */
+    fun seqJson(): String {
+        val o = org.json.JSONObject()
+        o.put("swing", globalSwing.toDouble()).put("humanize", humanize.toDouble())
+        o.put("lanes", org.json.JSONArray(lanes.map {
+            org.json.JSONObject().put("q", it.perQuarter).put("len", it.length).put("dir", it.direction).put("swing", it.swing.toDouble())
+        }))
+        o.put("steps", org.json.JSONArray(stepSets.map { row ->
+            org.json.JSONArray(row.map {
+                org.json.JSONArray(listOf(it.vel.toDouble(), it.chance.toDouble(), it.roll, it.nudgeMs.toDouble(), it.pitch, it.decay.toDouble()))
+            })
+        }))
+        return o.toString()
+    }
+
+    /** Loads settings saved by [seqJson]; anything missing is plain. */
+    private fun seqFromJson(text: String?): SeqState {
+        val plain = SeqState(List(types.size) { Lane() }, defaultSteps(), 0f, 0f)
+        if (text == null) return plain
+        return runCatching {
+            val o = org.json.JSONObject(text)
+            val ls = o.optJSONArray("lanes")
+            val ss = o.optJSONArray("steps")
+            SeqState(
+                List(types.size) { r ->
+                    ls?.optJSONObject(r)?.let { Lane(it.optInt("q", 4), it.optInt("len", 16), it.optInt("dir", 0), it.optDouble("swing", 0.0).toFloat()) } ?: Lane()
+                },
+                List(types.size) { r ->
+                    List(16) { st ->
+                        ss?.optJSONArray(r)?.optJSONArray(st)?.let {
+                            StepSet(it.optDouble(0, 1.0).toFloat(), it.optDouble(1, 1.0).toFloat(), it.optInt(2, 1), it.optDouble(3, 0.0).toFloat(), it.optInt(4, 0), it.optDouble(5, 1.0).toFloat())
+                        } ?: StepSet()
+                    }
+                },
+                o.optDouble("swing", 0.0).toFloat(),
+                o.optDouble("humanize", 0.0).toFloat(),
+            )
+        }.getOrDefault(plain)
+    }
 
     private fun restore(s: State) {
         s.kit.forEachIndexed { i, k -> if (k !== kit[i]) setSound(i, k) }
         if (s.rows != rows) setPattern(s.rows)
         if (s.bpm != bpm) changeBpm(s.bpm)
         if (s.feel !== feel || s.feelOn != feelOn) setFeel(s.feel, s.feelOn)
+        if (s.seq != seqState()) applySeq(s.seq)
     }
 
     /** Plays the pattern with this groove's timing and loudness (or straight with null / off). */
@@ -129,11 +271,27 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
         val result = block()
         val after = state()
         if (after.kit != before.kit || after.rows != before.rows || after.bpm != before.bpm ||
-            after.feel !== before.feel || after.feelOn != before.feelOn
+            after.feel !== before.feel || after.feelOn != before.feelOn || after.seq != before.seq
         ) {
             undo.add(label, "drums", { restore(before) }, { restore(after) })
         }
         return result
+    }
+
+    private var dragBefore: State? = null
+
+    /** Start of a drag (faders, knobs): the change is recorded as one undo step by [endEdit]. */
+    fun beginEdit() {
+        if (dragBefore == null) dragBefore = state()
+    }
+
+    fun endEdit(label: String) {
+        val before = dragBefore ?: return
+        dragBefore = null
+        val after = state()
+        if (after.rows != before.rows || after.seq != before.seq || after.bpm != before.bpm) {
+            undo.add(label, "drums", { restore(before) }, { restore(after) })
+        }
     }
 
     /** Records a tempo change made by dragging the slider (it changes live while dragging). */
@@ -209,33 +367,31 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
     var patternIndex by mutableIntStateOf(0)
         private set
     private val slots = MutableList(8) { List(types.size) { 0 } }
-    private val hatSlots = MutableList(8) { List(16) { 1f } }
+    private val seqSlots = MutableList(8) { SeqState(List(types.size) { Lane() }, defaultSteps(), 0f, 0f) }
     /** Hi-hat loudness per step (0..1) of the pattern being played. */
-    var hatVelocity by mutableStateOf(List(16) { 1f })
-        private set
+    val hatVelocity: List<Float> get() = stepSets[DrumType.HIHAT.ordinal].map { it.vel }
 
     /** Keeps the current pattern in its slot and switches to pattern [k] (0 = A). */
     fun selectPattern(k: Int) {
         if (k == patternIndex || k !in slots.indices) return
         slots[patternIndex] = rows
-        hatSlots[patternIndex] = hatVelocity
+        seqSlots[patternIndex] = seqState()
         patternIndex = k
         setPattern(slots[k])
-        hatSlots[k].forEachIndexed { step, v -> setHatVelocity(step, v) }
+        applySeq(seqSlots[k])
     }
 
     /** Copies the current pattern into pattern [k] (keeps playing the current one). */
     fun copyPatternTo(k: Int) {
         if (k !in slots.indices) return
         slots[k] = rows
-        hatSlots[k] = hatVelocity
+        seqSlots[k] = seqState()
     }
 
     fun setHatVelocity(step: Int, v: Float) {
         if (step !in 0 until 16) return
-        val c = v.coerceIn(0.05f, 1f)
-        hatVelocity = hatVelocity.toMutableList().also { it[step] = c }
-        NativeAudio.seqSetVelocity(DrumType.HIHAT.ordinal, step, c)
+        val hat = DrumType.HIHAT.ordinal
+        setStepSet(hat, step, stepSets[hat][step].copy(vel = v))
     }
 
     fun changeBpm(value: Float) {
@@ -265,7 +421,7 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
     }
 
     fun saveKit(): SavedKit {
-        val saved = library.saveKit(kit, rows.toIntArray(), bpm)
+        val saved = library.saveKit(kit, rows.toIntArray(), bpm, seqJson())
         // Sounds that were only in memory are files now: remember that.
         kit = kit.mapIndexed { i, s ->
             val f = saved.sounds[i]
@@ -285,6 +441,7 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
         }
         setPattern(saved.rows.toList())
         changeBpm(saved.bpm)
+        applySeq(seqFromJson(saved.seq))
         return missing
     }
 
@@ -301,9 +458,8 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
     fun exportAudio(bars: Int): String {
         val sounds = Array(types.size) { mixed(it) }
         val rates = IntArray(types.size) { kit[it]?.sampleRate ?: 44100 }
-        // Loudness per row and step: the hi-hat velocity lane, everything else full.
-        val hat = DrumType.HIHAT.ordinal
-        val velocities = FloatArray(types.size * 16) { if (it / 16 == hat) hatVelocity[it % 16] else 1f }
+        // Loudness per row and step, as set in the velocity lanes.
+        val velocities = FloatArray(types.size * 16) { stepSets[it / 16][it % 16].vel }
         val loop = NativeAudio.renderDrumLoop(sounds, rates, rows.toIntArray(), bars, bpm, 44100, velocities)
         val bytes = NativeAudio.encodeWav(outputFx?.invoke(loop, 44100) ?: loop, 44100)
         return library.export("Frequncer ${bpm.toInt()}bpm ${bars}bar ${stamp()}.wav", "audio/wav", bytes)
@@ -363,7 +519,7 @@ class GrooveFeel(val source: String, val offsetsMs: FloatArray, val velocities: 
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DrumMachineScreen(dm: DrumMachine, onPick: (Int) -> Unit = {}, onStatus: (String) -> Unit) {
+fun DrumMachineScreen(dm: DrumMachine, onPick: (Int) -> Unit = {}, onFull: () -> Unit = {}, onStatus: (String) -> Unit) {
     val scope = rememberCoroutineScope()
     var step by remember { mutableIntStateOf(-1) }
     var bars by remember { mutableIntStateOf(1) }
@@ -391,6 +547,9 @@ fun DrumMachineScreen(dm: DrumMachine, onPick: (Int) -> Unit = {}, onStatus: (St
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Full screen: the whole sequencer (rate, length, direction, swing per drum; velocity,
+        // chance, roll, nudge, pitch, decay per step) with the phone held sideways.
+        Button(onClick = onFull, modifier = Modifier.fillMaxWidth()) { Text("⛶  Full screen sequencer") }
         Text("Kit", style = MaterialTheme.typography.titleSmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             dm.types.forEachIndexed { i, type ->
