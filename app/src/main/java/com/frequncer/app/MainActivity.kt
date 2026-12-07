@@ -239,6 +239,8 @@ class MainActivity : ComponentActivity() {
     // Export: what goes in suggested file names, and a folder the user picked (saved).
     private var nameParts by mutableStateOf(NAME_PARTS.map { it.first }.toSet())
     private var exportFolder by mutableStateOf<Uri?>(null)
+    // The Synth page's sound, kept while moving between pages.
+    private var synthPatch by mutableStateOf(DrumSynth.PRESETS[0])
     // Metronome click loudness, 0..1 (0.5 = normal), saved.
     private var clickVolume by mutableFloatStateOf(.5f)
     private var buildingKit by mutableStateOf(false)
@@ -1147,6 +1149,23 @@ class MainActivity : ComponentActivity() {
                             Page.HOME -> {
                                 HomePage(homeBeats, drumMachine) { status = it }
                             }
+                            Page.SYNTH -> SynthPage(
+                                patch = synthPatch,
+                                onPatch = { synthPatch = it },
+                                onSave = { x, t ->
+                                    status = runCatching { "Saved to My sounds as ${library.save(t, x, DrumSynth.RATE).nameWithoutExtension}" }
+                                        .getOrElse { "Could not save: ${it.message}" }
+                                },
+                                onPad = { x, t ->
+                                    drumMachine.edit("Synth ${t.label}") { drumMachine.setSound(t.ordinal, KitSound("Synth ${synthPatch.name}", x, DrumSynth.RATE)) }
+                                    status = "The ${t.label} pad plays the synth sound"
+                                },
+                                onEdit = { x, t ->
+                                    val name = "Synth ${synthPatch.name}"
+                                    editPick = EditPick(name, Sound(name, x, DrumSynth.RATE), t)
+                                    page = Page.EDIT
+                                },
+                            )
                             Page.SETTINGS -> SettingsPage(
                                 dark = darkMode,
                                 onDark = { darkMode = it; themePrefs.dark = it },

@@ -343,7 +343,7 @@ fun HomePage(home: HomeBeats, dm: DrumMachine, onStatus: (String) -> Unit) {
 }
 
 @Composable
-private fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit, valueText: String) {
+fun LabeledSlider(label: String, value: Float, onChange: (Float) -> Unit, valueText: String) {
     Column {
         Row {
             Text(label, modifier = Modifier.weight(1f), fontSize = 13.sp)

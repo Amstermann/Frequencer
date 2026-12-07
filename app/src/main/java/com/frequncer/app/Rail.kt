@@ -78,6 +78,7 @@ object Icons {
     const val EXPORT = "M12 20V8M7 13l5-5 5 5M5 4h14"
     const val UNDO = "M9 14L4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3"
     const val REDO = "M15 14l5-5-5-5M20 9H9a5 5 0 0 0 0 10h3"
+    const val SYNTH = "M3 12c1.5-6 3-6 4.5 0s3 6 4.5 0 3-6 4.5 0 3 6 4.5 0"
     const val SETTINGS = "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4"
     const val BULB = "M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"
     const val DICE = "M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM9 9h.01M15 15h.01M15 9h.01M9 15h.01"
@@ -98,6 +99,7 @@ enum class Page(val label: String, val icon: String) {
     CHOP("Chop", Icons.CUT),
     STEMS("Stems", Icons.LAYERS),
     SOUNDS("Sounds", Icons.FOLDER),
+    SYNTH("Synth", Icons.SYNTH),
     EDIT("Edit", Icons.EDIT),
     FX("FX", Icons.FX),
     KIT("Kit", Icons.DRUM),
