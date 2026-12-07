@@ -158,7 +158,8 @@ class HomeBeats(private val dm: DrumMachine, private val library: SoundLibrary) 
         val feelOn = offsets.any { it != 0f } || velocities.any { it != 1f }
 
         dm.edit("Home beat: ${m.name}") {
-            DrumType.entries.forEachIndexed { i, _ -> dm.setSound(i, sounds[i]) }
+            // Drums locked on the Drums page keep their sound.
+            DrumType.entries.forEachIndexed { i, _ -> if (i !in dm.soundLocks || dm.kit[i] == null) dm.setSound(i, sounds[i]) }
             dm.setPattern(masks)
             dm.changeBpm(bpm.toFloat())
             dm.setFeel(if (feelOn) GrooveFeel("$g (Home)", offsets, velocities) else null)

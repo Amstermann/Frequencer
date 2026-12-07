@@ -73,6 +73,9 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
     val types = DrumType.entries
     var kit by mutableStateOf<List<KitSound?>>(List(types.size) { null })
         private set
+    /** Drums (row numbers) whose sound stays when Home's Spin or Random kit picks new ones. */
+    var soundLocks by mutableStateOf(setOf<Int>())
+    fun toggleLock(i: Int) { soundLocks = if (i in soundLocks) soundLocks - i else soundLocks + i }
     /** One 16-bit step mask per drum row. */
     var rows by mutableStateOf(List(types.size) { 0 })
         private set
@@ -255,6 +258,7 @@ class DrumMachine(private val library: SoundLibrary, private val undo: UndoStack
         val empty = mutableListOf<DrumType>()
         types.forEachIndexed { i, type ->
             val files = library.sounds(type)
+            if (i in soundLocks && kit[i] != null) return@forEachIndexed
             if (files.isEmpty()) empty += type else setSound(i, library.load(files.random()))
         }
         return empty
@@ -479,7 +483,17 @@ fun DrumMachineScreen(dm: DrumMachine, onPick: (Int) -> Unit = {}, onStatus: (St
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             dm.types.forEachIndexed { row, type ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(type.label, fontSize = 11.sp, modifier = Modifier.width(44.dp), maxLines = 1)
+                    // Name, and a lock: a locked drum keeps its sound when Spin or Random kit runs.
+                    val locked = row in dm.soundLocks
+                    Row(Modifier.width(44.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(type.label, fontSize = 10.sp, maxLines = 1, modifier = Modifier.weight(1f))
+                        Text(
+                            if (locked) "\uD83D\uDD12" else "\uD83D\uDD13",
+                            fontSize = 10.sp,
+                            color = if (locked) Color.Unspecified else Color.White.copy(alpha = .35f),
+                            modifier = Modifier.clip(RoundedCornerShape(4.dp)).clickable { dm.toggleLock(row) }.padding(2.dp),
+                        )
+                    }
                     for (s in 0 until 16) {
                         val on = dm.isOn(row, s)
                         val base = if ((s / 4) % 2 == 0) Color(0xFF30353C) else Color(0xFF262A30)
